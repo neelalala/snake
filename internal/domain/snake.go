@@ -59,13 +59,13 @@ const (
 
 type Snake struct {
 	State         SnakeState
-	PlayerId      uint32
+	PlayerId      int32
 	Points        []Coord
 	HeadDirection Direction
 	prevTail      *Coord
 }
 
-func NewSnake(playerId uint32, head Coord, direction Direction) *Snake {
+func NewSnake(playerId int32, head Coord, direction Direction) *Snake {
 	coords := make([]Coord, 2)
 	coords[0] = head
 	coords[1] = head.ApplyDir(direction)

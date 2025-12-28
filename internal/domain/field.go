@@ -18,12 +18,12 @@ const (
 
 type Cell struct {
 	Type     CellType
-	PlayerID uint32
+	PlayerID int32
 }
 
 type Field struct {
 	Config GameConfig
-	Snakes map[uint32]*Snake
+	Snakes map[int32]*Snake
 	Foods  []Coord
 	grid   [][]Cell
 }
@@ -31,7 +31,7 @@ type Field struct {
 func NewField(config GameConfig) *Field {
 	f := &Field{
 		Config: config,
-		Snakes: make(map[uint32]*Snake),
+		Snakes: make(map[int32]*Snake),
 		Foods:  make([]Coord, 0, config.FoodStatic+1),
 		grid:   make([][]Cell, config.Height),
 	}
@@ -42,7 +42,7 @@ func NewField(config GameConfig) *Field {
 	return f
 }
 
-func (field *Field) MoveSnake(id uint32) {
+func (field *Field) MoveSnake(id int32) {
 	snake, ok := field.Snakes[id]
 	if !ok {
 		return
