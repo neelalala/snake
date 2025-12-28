@@ -18,19 +18,15 @@ const (
 )
 
 type Player struct {
-	ID    int32
-	Name  string
-	Score int
-
+	Name      string
+	ID        int32
 	IpAddress string
 	Port      int
+	Role      NodeRole
+	Type      PlayerType
+	Score     int
 
 	Addr *net.UDPAddr
-
-	Role NodeRole
-	Type PlayerType
-
-	IsAlive bool
 }
 
 func (p *Player) IsMaster() bool {
