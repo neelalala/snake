@@ -104,7 +104,7 @@ func (s *Snake) Grow() {
 	s.prevTail = nil
 }
 
-func (s *Snake) Steer(d Direction) {
+func (s *Snake) Turn(d Direction) {
 	if s.HeadDirection.IsOpposite(d) {
 		return
 	}
