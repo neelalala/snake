@@ -42,28 +42,109 @@ func NewField(config GameConfig) *Field {
 	return f
 }
 
-func (field *Field) MoveSnake(id int32) {
-	snake, ok := field.Snakes[id]
-	if !ok {
-		return
-	}
+func (f *Field) Update(players map[int32]*Player) {
+	headsMap := make(map[Coord][]int32)
 
-	snake.Move()
-	snake.Points[0] = field.toroid(snake.Points[0])
-	head := snake.Points[0]
+	ateFood := make(map[int32]bool)
+	foodsToRemove := make(map[Coord]bool)
 
-	ateFood := false
-	for i, food := range field.Foods {
-		if food.Equal(head) {
-			field.Foods = append(field.Foods[:i], field.Foods[i+1:]...)
-			ateFood = true
-			break
+	nextHeads := make(map[int32]Coord)
+	for id, snake := range f.Snakes {
+
+		head := snake.GetNextHead()
+		head = f.toroid(head)
+		nextHeads[id] = head
+
+		headsMap[head] = append(headsMap[head], id)
+
+		for _, food := range f.Foods {
+			if food == head {
+				ateFood[id] = true
+				foodsToRemove[food] = true
+				if p, ok := players[id]; ok {
+					p.Score++
+				}
+				break
+			}
 		}
 	}
 
-	if ateFood {
-		snake.Grow()
+	if len(foodsToRemove) > 0 {
+		newFoods := make([]Coord, 0, len(f.Foods))
+		for _, food := range f.Foods {
+			if !foodsToRemove[food] {
+				newFoods = append(newFoods, food)
+			}
+		}
+		f.Foods = newFoods
 	}
+
+	for id, snake := range f.Snakes {
+		snake.Move(nextHeads[id], ateFood[id])
+	}
+
+	deadSnakes := make(map[int32]bool)
+
+	for y := range f.grid {
+		for x := range f.grid[y] {
+			f.grid[y][x] = Cell{Type: CellEmpty}
+		}
+	}
+
+	for id, snake := range f.Snakes {
+		for i := 1; i < len(snake.Points); i++ { // skipping head
+			p := snake.Points[i]
+			f.SetCell(p, Cell{Type: CellSnake, PlayerID: id})
+		}
+	}
+
+	for id, snake := range f.Snakes {
+		head := snake.Points[0]
+
+		if idsInCell := headsMap[head]; len(idsInCell) > 1 {
+			deadSnakes[id] = true
+			continue
+		}
+
+		cell := f.GetCell(head)
+		if cell.Type == CellSnake {
+			deadSnakes[id] = true
+
+			killerID := cell.PlayerID
+
+			if killerID != id {
+				if p, ok := players[killerID]; ok {
+					p.Score++
+				}
+			}
+		}
+	}
+
+	for id := range deadSnakes {
+		snake := f.Snakes[id]
+
+		for _, p := range snake.Points {
+			if rand.Float32() < 0.5 {
+				isFoodAlready := false
+				for _, f := range f.Foods {
+					if f == p {
+						isFoodAlready = true
+						break
+					}
+				}
+
+				if !isFoodAlready {
+					f.Foods = append(f.Foods, p)
+				}
+			}
+		}
+		delete(f.Snakes, id)
+		players[id].Role = RoleViewer
+	}
+
+	f.SpawnFood()
+
+	f.RebuildGrid()
 }
 
 func (field *Field) toroid(c Coord) Coord {
