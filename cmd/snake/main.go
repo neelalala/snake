@@ -1,29 +1,35 @@
 package main
 
 import (
+	"flag"
 	"github.com/neelalala/snake/internal/application"
 	"github.com/neelalala/snake/internal/domain"
-	infra "github.com/neelalala/snake/internal/infrastructure/ui"
+	"github.com/neelalala/snake/internal/infrastructure"
+	"github.com/neelalala/snake/internal/infrastructure/ui/gui"
+	"log"
 )
 
 func main() {
+	port := flag.Int("port", 8080, "UDP port to listen on")
+	flag.Parse()
+
+	log.Printf("Starting Snake Client on port %d...", *port)
+
 	cfg := domain.GameConfig{
 		Width:        40,
-		Height:       20,
-		FoodStatic:   40 * 20,
-		StateDelayMs: 15,
+		Height:       30,
+		FoodStatic:   1,
+		StateDelayMs: 100,
 	}
 
-	field := domain.NewField(cfg)
+	netManager, err := infrastructure.NewNetworkManager(*port)
+	if err != nil {
+		log.Fatalf("Failed to start network: %v", err)
+	}
 
-	myID := uint32(1)
-	startSnake := domain.NewSnake(myID, domain.Coord{X: 10, Y: 10}, domain.RIGHT)
+	gameGUI := gui.NewGameWindow()
 
-	field.Snakes[myID] = startSnake
+	app := application.NewApp(cfg, netManager, gameGUI)
 
-	ui := infra.NewConsoleUI()
-
-	engine := application.NewGameEngine(field, ui, myID)
-
-	engine.Run()
+	app.Run()
 }
