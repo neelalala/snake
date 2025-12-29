@@ -1,6 +1,9 @@
 package gui
 
-import "github.com/neelalala/snake/internal/domain"
+import (
+	"github.com/neelalala/snake/internal/domain"
+	"sort"
+)
 
 type Game struct {
 	Key        string
@@ -45,4 +48,52 @@ type GameState struct {
 	Snakes  []Snake
 	Food    []Point
 	Players []Player
+}
+
+func DomainToGUIState(
+	config domain.GameConfig,
+	snakes []*domain.Snake,
+	foods []domain.Coord,
+	players map[int32]*domain.Player,
+	myID int32,
+) GameState {
+	guiSnakes := make([]Snake, 0, len(snakes))
+	for _, s := range snakes {
+		body := make([]Point, len(s.Points))
+		for i, p := range s.Points {
+			body[i] = Point{X: int(p.X), Y: int(p.Y)}
+		}
+
+		guiSnakes = append(guiSnakes, Snake{
+			Body: body,
+			IsMe: s.PlayerId == myID,
+		})
+	}
+
+	guiFood := make([]Point, len(foods))
+	for i, f := range foods {
+		guiFood[i] = Point{X: int(f.X), Y: int(f.Y)}
+	}
+
+	guiPlayers := make([]Player, 0, len(players))
+	for _, p := range players {
+		guiPlayers = append(guiPlayers, Player{
+			Name:     p.Name,
+			Score:    p.Score,
+			IsMe:     p.ID == myID,
+			IsMaster: p.Role == domain.RoleMaster,
+		})
+	}
+
+	sort.Slice(guiPlayers, func(i, j int) bool {
+		return guiPlayers[i].Score > guiPlayers[j].Score
+	})
+
+	return GameState{
+		Width:   int(config.Width),
+		Height:  int(config.Height),
+		Snakes:  guiSnakes,
+		Food:    guiFood,
+		Players: guiPlayers,
+	}
 }
