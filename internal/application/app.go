@@ -71,10 +71,7 @@ func (a *App) Run() {
 func (a *App) bindGUIEvents() {
 	a.gui.SetOnNewGame(func() {
 		log.Println("Starting new game as MASTER...")
-
-		if a.cancelGame != nil {
-			a.cancelGame()
-		}
+		a.LeaveGame()
 
 		ctx, cancel := context.WithCancel(context.Background())
 		a.cancelGame = cancel
@@ -107,6 +104,7 @@ func (a *App) bindGUIEvents() {
 	})
 
 	a.gui.SetOnJoinGame(func(gameKey string) {
+		a.LeaveGame()
 		a.gamesMutex.Lock()
 		discGame, ok := a.knownGames[gameKey]
 		a.gamesMutex.Unlock()
@@ -151,6 +149,10 @@ func (a *App) bindGUIEvents() {
 			msg := a.protoBuilder.NewSteerMsg(a.nextSeq(), a.myID, d)
 			_ = a.network.Send(msg, a.masterAddr)
 		}
+	})
+
+	a.gui.SetOnExit(func() {
+		a.LeaveGame()
 	})
 }
 
@@ -491,4 +493,27 @@ func (a *App) getGame() domain.Game {
 	a.stateMutex.RUnlock()
 
 	return announceGame
+}
+
+func (a *App) LeaveGame() {
+	a.stateMutex.Lock()
+	defer a.stateMutex.Unlock()
+
+	if a.cancelGame != nil {
+		a.cancelGame()
+		a.cancelGame = nil
+	}
+
+	//if a.role == domain.RoleMaster {
+	//	a.handleMasterExit()
+	//}
+
+	a.role = domain.RoleNormal
+	a.masterAddr = nil
+	a.players = make(map[int32]*domain.Player)
+	a.gameField = nil
+
+	a.myID = generateID()
+
+	log.Println("Left previous game, state reset.")
 }
