@@ -41,6 +41,8 @@ type App struct {
 	players    map[int32]*domain.Player
 	gameField  *domain.Field
 	cancelGame context.CancelFunc
+
+	deputyID int32
 }
 
 func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
@@ -257,9 +259,53 @@ func (a *App) messageLoop() {
 			log.Printf("Error: %s", t.Error.GetErrorMessage())
 
 		case *pb.GameMessage_RoleChange:
-			rc := t.RoleChange
+			senderRole := t.RoleChange.GetSenderRole()
+			receiverRole := t.RoleChange.GetReceiverRole()
+			senderID := msg.Payload.GetSenderId()
 
-			if rc.GetReceiverRole() == pb.NodeRole_VIEWER {
+			if senderRole == pb.NodeRole_VIEWER {
+				if a.role == domain.RoleMaster {
+					a.stateMutex.Lock()
+					delete(a.gameField.Snakes, senderID)
+					delete(a.players, senderID)
+
+					log.Printf("Player %d left the game.", senderID)
+
+					if senderID == a.deputyID {
+						a.assignDeputy()
+					}
+					a.stateMutex.Unlock()
+				}
+				return
+			}
+
+			if receiverRole == pb.NodeRole_DEPUTY {
+				log.Println("I am now the DEPUTY!")
+				a.stateMutex.Lock()
+				a.role = domain.RoleDeputy
+				a.stateMutex.Unlock()
+				return
+			}
+
+			if receiverRole == pb.NodeRole_MASTER {
+				log.Println("!!! I AM BECOMING THE MASTER !!!")
+
+				a.stateMutex.Lock()
+				a.role = domain.RoleMaster
+				a.masterAddr = nil
+				a.deputyID = 0
+
+				ctx, cancel := context.WithCancel(context.Background())
+				a.cancelGame = cancel
+				go a.runGameLoop(ctx)
+
+				a.assignDeputy()
+
+				a.stateMutex.Unlock()
+				return
+			}
+
+			if receiverRole == pb.NodeRole_VIEWER {
 				log.Println("I died! Now I am a VIEWER.")
 
 				a.stateMutex.Lock()
@@ -342,6 +388,8 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 	a.stateMutex.Unlock()
 
 	log.Printf("Added new player: %s (ID: %d)", newPlayer.Name, newPlayer.ID)
+
+	a.assignDeputy()
 
 	ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, newPlayerID)
 	a.network.Send(ack, addr)
@@ -444,6 +492,12 @@ func (a *App) runGameLoop(ctx context.Context) {
 				player.Role = domain.RoleViewer
 				player.Score = 0
 
+				if deadID == a.deputyID {
+					log.Printf("Deputy %d died. Resetting deputy.", deadID)
+					a.deputyID = 0
+					a.assignDeputy()
+				}
+
 				if deadID != a.myID {
 					msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, player.ID, domain.RoleMaster, domain.RoleViewer)
 					a.network.Send(msg, player.Addr)
@@ -499,14 +553,9 @@ func (a *App) LeaveGame() {
 	a.stateMutex.Lock()
 	defer a.stateMutex.Unlock()
 
-	if a.cancelGame != nil {
-		a.cancelGame()
-		a.cancelGame = nil
+	if a.role == domain.RoleMaster {
+		a.handleMasterExit()
 	}
-
-	//if a.role == domain.RoleMaster {
-	//	a.handleMasterExit()
-	//}
 
 	a.role = domain.RoleNormal
 	a.masterAddr = nil
@@ -516,4 +565,38 @@ func (a *App) LeaveGame() {
 	a.myID = generateID()
 
 	log.Println("Left previous game, state reset.")
+}
+
+func (a *App) assignDeputy() {
+	if p, ok := a.players[a.deputyID]; ok && p.Role != domain.RoleViewer {
+		return
+	}
+
+	a.deputyID = 0
+
+	for pid, p := range a.players {
+		if pid != a.myID && p.Role == domain.RoleNormal {
+			a.deputyID = pid
+			msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, a.deputyID, domain.RoleMaster, domain.RoleDeputy)
+			a.network.Send(msg, p.Addr)
+
+			log.Printf("Assigned new Deputy: %d (%s)", pid, p.Name)
+			return
+		}
+	}
+	log.Println("No suitable candidate for Deputy found.")
+}
+
+func (a *App) handleMasterExit() {
+	if a.cancelGame != nil {
+		a.cancelGame()
+		a.cancelGame = nil
+	}
+	if a.deputyID != 0 {
+		if deputy, ok := a.players[a.deputyID]; ok {
+			log.Printf("Transferring MASTER role to %d...", a.deputyID)
+			msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, a.deputyID, domain.RoleViewer, domain.RoleMaster)
+			a.network.Send(msg, deputy.Addr)
+		}
+	}
 }
