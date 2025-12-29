@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"github.com/neelalala/snake/internal/application"
 	"github.com/neelalala/snake/internal/domain"
 	"github.com/neelalala/snake/internal/infrastructure"
@@ -11,7 +12,12 @@ import (
 
 func main() {
 	port := flag.Int("port", 8080, "UDP port to listen on")
+	name := flag.String("name", "", "Name of the snake")
 	flag.Parse()
+
+	if *name == "" {
+		*name = fmt.Sprintf("%s%d", "Snake", *port)
+	}
 
 	log.Printf("Starting Snake Client on port %d...", *port)
 
@@ -29,7 +35,7 @@ func main() {
 
 	gameGUI := gui.NewGameWindow()
 
-	app := application.NewApp(cfg, netManager, gameGUI)
+	app := application.NewApp(*name, cfg, netManager, gameGUI)
 
 	app.Run()
 }

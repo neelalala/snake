@@ -7,6 +7,7 @@ import (
 	"github.com/neelalala/snake/internal/infrastructure/ui/gui"
 	pb "github.com/neelalala/snake/pkg/proto"
 	"log"
+	"math/rand"
 	"net"
 	"sync"
 	"time"
@@ -25,18 +26,22 @@ type App struct {
 	protoBuilder *infrastructure.ProtoBuilder
 	protoMapper  *infrastructure.ProtoMapper
 
-	seq  int64
-	myID int32
-	role domain.NodeRole
+	seq    int64
+	myID   int32
+	myName string
+	role   domain.NodeRole
+
+	masterAddr *net.UDPAddr
 
 	gamesMutex sync.Mutex
 	knownGames map[string]discoveredGame
 
-	playersMutex sync.RWMutex
-	players      map[int32]*domain.Player
+	stateMutex sync.RWMutex
+	players    map[int32]*domain.Player
+	gameField  *domain.Field
 }
 
-func NewApp(cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
+func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
 	return &App{
 		config:       cfg,
 		network:      net,
@@ -47,6 +52,7 @@ func NewApp(cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.G
 		players:      make(map[int32]*domain.Player),
 		role:         domain.RoleNormal,
 		myID:         generateID(),
+		myName:       name,
 	}
 }
 
@@ -63,12 +69,31 @@ func (a *App) Run() {
 func (a *App) bindGUIEvents() {
 	a.gui.SetOnNewGame(func() {
 		log.Println("Starting new game as MASTER...")
+		a.stateMutex.Lock()
 		a.role = domain.RoleMaster
+		a.masterAddr = nil
+		a.gameField = domain.NewField(a.config)
+
+		me := &domain.Player{
+			Name: a.myName,
+			ID:   a.myID,
+			Role: domain.RoleMaster,
+			Type: domain.TypeHuman,
+		}
+
+		a.players = map[int32]*domain.Player{a.myID: me}
+
+		a.spawnSnake(a.myID)
+
+		a.gameField.SpawnFood()
+		a.stateMutex.Unlock()
 
 		a.gamesMutex.Lock()
 		a.knownGames = make(map[string]discoveredGame)
 		a.gui.UpdateGamesList(nil)
 		a.gamesMutex.Unlock()
+
+		go a.runGameLoop()
 	})
 
 	a.gui.SetOnJoinGame(func(gameKey string) {
@@ -81,8 +106,7 @@ func (a *App) bindGUIEvents() {
 			return
 		}
 
-		a.config.Width = discGame.game.Config.Width
-		a.config.Height = discGame.game.Config.Height
+		a.config = discGame.game.Config
 
 		addr, err := net.ResolveUDPAddr("udp", gameKey)
 		if err != nil {
@@ -99,6 +123,24 @@ func (a *App) bindGUIEvents() {
 			pb.NodeRole_NORMAL,
 		)
 		a.network.Send(msg, addr)
+	})
+
+	a.gui.SetOnChangeDir(func(d domain.Direction) {
+		if a.role == domain.RoleMaster {
+			a.stateMutex.Lock()
+			if a.gameField != nil {
+				if snake, ok := a.gameField.Snakes[a.myID]; ok {
+					snake.Turn(d)
+				}
+			}
+			a.stateMutex.Unlock()
+			return
+		}
+
+		if a.masterAddr != nil {
+			msg := a.protoBuilder.NewSteerMsg(a.nextSeq(), a.myID, d)
+			_ = a.network.Send(msg, a.masterAddr)
+		}
 	})
 }
 
@@ -119,7 +161,6 @@ func (a *App) discoveryLoop() {
 
 func (a *App) cleanupOldGames() {
 	a.gamesMutex.Lock()
-	defer a.gamesMutex.Unlock()
 
 	changed := false
 	now := time.Now()
@@ -132,6 +173,8 @@ func (a *App) cleanupOldGames() {
 			log.Printf("Game %s expired", key)
 		}
 	}
+
+	a.gamesMutex.Unlock()
 
 	if changed {
 		a.updateGUIList()
@@ -149,17 +192,40 @@ func (a *App) messageLoop() {
 			log.Printf("Ping message (not implemented)")
 
 		case *pb.GameMessage_Steer:
-			log.Printf("Steer message (not implemented)")
+			if a.role == domain.RoleMaster {
+				senderID := msg.Payload.GetSenderId()
+				dir := domain.Direction(t.Steer.GetDirection())
+
+				a.stateMutex.Lock()
+				if snake, ok := a.gameField.Snakes[senderID]; ok {
+					snake.Turn(dir)
+				}
+				a.stateMutex.Unlock()
+			}
 
 		case *pb.GameMessage_Ack:
 			recId := msg.Payload.GetReceiverId()
 			if a.role == domain.RoleNormal && recId != 0 {
 				log.Printf("Joined successfully! My new ID: %d", recId)
 				a.myID = recId
+				a.masterAddr = msg.Addr
 			}
 
 		case *pb.GameMessage_State:
-			log.Printf("State message (not implemented)")
+			gameState := a.protoMapper.ToDomainGame(t.State.GetState(), a.config)
+
+			a.stateMutex.Lock()
+			a.players = gameState.Players
+			a.stateMutex.Unlock()
+
+			renderState := gui.DomainToGUIState(
+				gameState.Config,
+				gameState.Snakes,
+				gameState.Foods,
+				gameState.Players,
+				a.myID,
+			)
+			a.gui.UpdateGameState(renderState)
 
 		case *pb.GameMessage_Announcement:
 			a.handleAnnouncement(t.Announcement, msg.Addr)
@@ -194,13 +260,14 @@ func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.
 	key := addr.String()
 
 	a.gamesMutex.Lock()
-	defer a.gamesMutex.Unlock()
 
 	a.knownGames[key] = discoveredGame{
 		lastSeen: time.Now(),
 		game:     &game,
 		ip:       addr,
 	}
+
+	a.gamesMutex.Unlock()
 
 	a.updateGUIList()
 }
@@ -219,11 +286,10 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 		Addr:      addr,
 	}
 
-	// 3. Добавляем к себе в список
-	// (Позже тут будет логика спавна змеи: a.gameField.AddSnake(...))
-	a.playersMutex.Lock()
+	a.stateMutex.Lock()
 	a.players[newPlayerID] = newPlayer
-	a.playersMutex.Unlock()
+	a.spawnSnake(newPlayerID)
+	a.stateMutex.Unlock()
 
 	log.Printf("Added new player: %s (ID: %d)", newPlayer.Name, newPlayer.ID)
 
@@ -247,24 +313,14 @@ func (a *App) updateGUIList() {
 }
 
 func (a *App) sendAnnouncementMulticast() {
-	fakeGame := domain.Game{
-		Name:    fmt.Sprintf("Master Server %d", a.myID),
-		CanJoin: true,
-		Config:  a.config,
-		Players: map[int32]*domain.Player{a.myID: {Name: "Master"}},
-	}
-	msg := a.protoBuilder.NewAnnouncementMsg(a.nextSeq(), a.myID, []domain.Game{fakeGame})
+	announceGame := a.getGame()
+	msg := a.protoBuilder.NewAnnouncementMsg(a.nextSeq(), a.myID, []domain.Game{announceGame})
 	a.network.SendMulticast(msg)
 }
 
 func (a *App) sendAnnouncement(to *net.UDPAddr) {
-	fakeGame := domain.Game{
-		Name:    fmt.Sprintf("Master Server %d", a.myID),
-		CanJoin: true,
-		Config:  a.config,
-		Players: map[int32]*domain.Player{a.myID: {Name: "Master"}},
-	}
-	msg := a.protoBuilder.NewAnnouncementMsg(a.nextSeq(), a.myID, []domain.Game{fakeGame})
+	announceGame := a.getGame()
+	msg := a.protoBuilder.NewAnnouncementMsg(a.nextSeq(), a.myID, []domain.Game{announceGame})
 	a.network.Send(msg, to)
 }
 
@@ -275,4 +331,89 @@ func (a *App) nextSeq() int64 {
 
 func generateID() int32 {
 	return int32(time.Now().UnixNano() % 100000)
+}
+
+func (a *App) runGameLoop() {
+	log.Println("--- GAME LOOP STARTED ---")
+
+	delay := time.Duration(a.config.StateDelayMs) * time.Millisecond
+	if delay == 0 {
+		delay = 100 * time.Millisecond
+	}
+
+	ticker := time.NewTicker(delay)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		if a.role != domain.RoleMaster {
+			return
+		}
+
+		a.stateMutex.Lock()
+
+		a.gameField.Update(a.players)
+
+		snakesList := make([]*domain.Snake, 0, len(a.gameField.Snakes))
+		for _, s := range a.gameField.Snakes {
+			snakesList = append(snakesList, s)
+		}
+
+		renderState := gui.DomainToGUIState(
+			a.config,
+			snakesList,
+			a.gameField.Foods,
+			a.players,
+			a.myID,
+		)
+
+		snapshot := domain.Game{
+			Config:  a.config,
+			Players: a.players,
+			Snakes:  snakesList,
+			Foods:   a.gameField.Foods,
+		}
+
+		stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
+
+		a.stateMutex.Unlock()
+
+		a.gui.UpdateGameState(renderState)
+
+		for pID, p := range a.players {
+			if pID == a.myID {
+				continue
+			}
+			if p.Addr != nil {
+				_ = a.network.Send(stateMsg, p.Addr)
+			}
+		}
+	}
+}
+
+func (a *App) spawnSnake(playerID int32) {
+	x := rand.Int31n(a.config.Width)
+	y := rand.Int31n(a.config.Height)
+
+	dirs := []domain.Direction{domain.UP, domain.DOWN, domain.LEFT, domain.RIGHT}
+	d := dirs[rand.Intn(len(dirs))]
+
+	head := domain.Coord{X: x, Y: y}
+
+	snake := domain.NewSnake(playerID, head, d)
+
+	a.gameField.Snakes[playerID] = snake
+}
+
+func (a *App) getGame() domain.Game {
+	a.stateMutex.RLock()
+	announceGame := domain.Game{
+		Name:    fmt.Sprintf("%s's game", a.myName),
+		CanJoin: true,
+		Config:  a.config,
+		Players: a.players,
+	}
+
+	a.stateMutex.RUnlock()
+
+	return announceGame
 }
