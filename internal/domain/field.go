@@ -42,7 +42,7 @@ func NewField(config GameConfig) *Field {
 	return f
 }
 
-func (f *Field) Update(players map[int32]*Player) {
+func (f *Field) Update(players map[int32]*Player) (deadIDs []int32) {
 	headsMap := make(map[Coord][]int32)
 
 	ateFood := make(map[int32]bool)
@@ -120,6 +120,8 @@ func (f *Field) Update(players map[int32]*Player) {
 		}
 	}
 
+	deadIDs = make([]int32, 0)
+
 	for id := range deadSnakes {
 		snake := f.Snakes[id]
 
@@ -139,12 +141,15 @@ func (f *Field) Update(players map[int32]*Player) {
 			}
 		}
 		delete(f.Snakes, id)
-		players[id].Role = RoleViewer
+		deadIDs = append(deadIDs, id)
+		// players[id].Role = RoleViewer
 	}
 
 	f.SpawnFood()
 
 	f.RebuildGrid()
+
+	return deadIDs
 }
 
 func (field *Field) toroid(c Coord) Coord {
