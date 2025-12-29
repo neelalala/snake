@@ -220,29 +220,40 @@ func (a *App) messageLoop() {
 
 		case *pb.GameMessage_Ack:
 			recId := msg.Payload.GetReceiverId()
-			a.stateMutex.Lock()
-			currentRole := a.role
-			a.stateMutex.Unlock()
 
-			if currentRole == domain.RoleNormal && recId != 0 {
-				log.Printf("Joined successfully! My new ID: %d", recId)
-				a.stateMutex.Lock()
-				a.myID = recId
+			a.stateMutex.Lock()
+			if recId != 0 {
+				if a.myID != recId {
+					a.myID = recId
+				}
+
 				a.masterAddr = msg.Addr
-				a.stateMutex.Unlock()
+
+				if a.role == domain.RoleViewer {
+					a.role = domain.RoleNormal
+				}
 			}
+			a.stateMutex.Unlock()
 
 		case *pb.GameMessage_State:
 			a.stateMutex.RLock()
 			cfg := a.config
 			myID := a.myID
-
 			a.stateMutex.RUnlock()
 
 			gameState := a.protoMapper.ToDomainGame(t.State.GetState(), cfg)
 
 			a.stateMutex.Lock()
 			a.players = gameState.Players
+
+			if a.gameField == nil {
+				a.gameField = domain.NewField(cfg)
+			}
+			a.gameField.Foods = gameState.Foods
+			a.gameField.Snakes = make(map[int32]*domain.Snake)
+			for _, s := range gameState.Snakes {
+				a.gameField.Snakes[s.PlayerId] = s
+			}
 			a.stateMutex.Unlock()
 
 			renderState := gui.DomainToGUIState(
@@ -281,6 +292,45 @@ func (a *App) messageLoop() {
 			receiverRole := t.RoleChange.GetReceiverRole()
 			senderID := msg.Payload.GetSenderId()
 
+			if receiverRole == pb.NodeRole_MASTER {
+				log.Println("!!! I AM BECOMING THE MASTER !!!")
+
+				a.stateMutex.Lock()
+				a.role = domain.RoleMaster
+				a.masterAddr = nil
+				a.deputyID = 0
+
+				delete(a.players, senderID)
+				if a.gameField != nil {
+					delete(a.gameField.Snakes, senderID)
+				}
+
+				ctx, cancel := context.WithCancel(context.Background())
+				a.cancelGame = cancel
+				go a.runGameLoop(ctx)
+
+				a.assignDeputy()
+
+				a.stateMutex.Unlock()
+				break
+			}
+
+			if receiverRole == pb.NodeRole_DEPUTY {
+				log.Println("I am now the DEPUTY!")
+				a.stateMutex.Lock()
+				a.role = domain.RoleDeputy
+				a.stateMutex.Unlock()
+				break
+			}
+
+			if receiverRole == pb.NodeRole_VIEWER {
+				log.Println("I died! Now I am a VIEWER.")
+				a.stateMutex.Lock()
+				a.role = domain.RoleViewer
+				a.stateMutex.Unlock()
+				break
+			}
+
 			if senderRole == pb.NodeRole_VIEWER {
 				if a.role == domain.RoleMaster {
 					a.stateMutex.Lock()
@@ -295,40 +345,6 @@ func (a *App) messageLoop() {
 					a.stateMutex.Unlock()
 				}
 				break
-			}
-
-			if receiverRole == pb.NodeRole_DEPUTY {
-				log.Println("I am now the DEPUTY!")
-				a.stateMutex.Lock()
-				a.role = domain.RoleDeputy
-				a.stateMutex.Unlock()
-				break
-			}
-
-			if receiverRole == pb.NodeRole_MASTER {
-				log.Println("!!! I AM BECOMING THE MASTER !!!")
-
-				a.stateMutex.Lock()
-				a.role = domain.RoleMaster
-				a.masterAddr = nil
-				a.deputyID = 0
-
-				ctx, cancel := context.WithCancel(context.Background())
-				a.cancelGame = cancel
-				go a.runGameLoop(ctx)
-
-				a.assignDeputy()
-
-				a.stateMutex.Unlock()
-				break
-			}
-
-			if receiverRole == pb.NodeRole_VIEWER {
-				log.Println("I died! Now I am a VIEWER.")
-
-				a.stateMutex.Lock()
-				a.role = domain.RoleViewer
-				a.stateMutex.Unlock()
 			}
 		}
 	}
