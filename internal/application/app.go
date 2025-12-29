@@ -125,6 +125,7 @@ func (a *App) bindGUIEvents() {
 		}
 
 		log.Printf("Joining game %s (%s)...", discGame.game.Name, gameKey)
+		log.Printf("Joining... Config: %dx%d", discGame.game.Config.Width, discGame.game.Config.Height)
 
 		msg := a.protoBuilder.NewJoinMsg(
 			a.nextSeq(),
@@ -219,14 +220,26 @@ func (a *App) messageLoop() {
 
 		case *pb.GameMessage_Ack:
 			recId := msg.Payload.GetReceiverId()
-			if a.role == domain.RoleNormal && recId != 0 {
+			a.stateMutex.Lock()
+			currentRole := a.role
+			a.stateMutex.Unlock()
+
+			if currentRole == domain.RoleNormal && recId != 0 {
 				log.Printf("Joined successfully! My new ID: %d", recId)
+				a.stateMutex.Lock()
 				a.myID = recId
 				a.masterAddr = msg.Addr
+				a.stateMutex.Unlock()
 			}
 
 		case *pb.GameMessage_State:
-			gameState := a.protoMapper.ToDomainGame(t.State.GetState(), a.config)
+			a.stateMutex.RLock()
+			cfg := a.config
+			myID := a.myID
+
+			a.stateMutex.RUnlock()
+
+			gameState := a.protoMapper.ToDomainGame(t.State.GetState(), cfg)
 
 			a.stateMutex.Lock()
 			a.players = gameState.Players
@@ -237,9 +250,14 @@ func (a *App) messageLoop() {
 				gameState.Snakes,
 				gameState.Foods,
 				gameState.Players,
-				a.myID,
+				myID,
 			)
-			a.gui.UpdateGameState(renderState)
+
+			if gameState.Config.Width == 0 || gameState.Config.Height == 0 {
+				log.Println("WARNING: Received State with 0x0 Config! Rendering skipped.")
+			} else {
+				a.gui.UpdateGameState(renderState)
+			}
 
 		case *pb.GameMessage_Announcement:
 			a.handleAnnouncement(t.Announcement, msg.Addr)
@@ -276,7 +294,7 @@ func (a *App) messageLoop() {
 					}
 					a.stateMutex.Unlock()
 				}
-				return
+				break
 			}
 
 			if receiverRole == pb.NodeRole_DEPUTY {
@@ -284,7 +302,7 @@ func (a *App) messageLoop() {
 				a.stateMutex.Lock()
 				a.role = domain.RoleDeputy
 				a.stateMutex.Unlock()
-				return
+				break
 			}
 
 			if receiverRole == pb.NodeRole_MASTER {
@@ -302,7 +320,7 @@ func (a *App) messageLoop() {
 				a.assignDeputy()
 
 				a.stateMutex.Unlock()
-				return
+				break
 			}
 
 			if receiverRole == pb.NodeRole_VIEWER {
