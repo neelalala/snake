@@ -77,6 +77,10 @@ func DomainToGUIState(
 
 	guiPlayers := make([]Player, 0, len(players))
 	for _, p := range players {
+		if p.Role == domain.RoleViewer {
+			continue
+		}
+
 		guiPlayers = append(guiPlayers, Player{
 			Name:     p.Name,
 			Score:    p.Score,
