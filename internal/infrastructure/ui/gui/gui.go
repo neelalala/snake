@@ -156,7 +156,7 @@ func (gw *GameWindow) UpdateLeaderboard(players []Player) {
 	})
 }
 
-func (gw *GameWindow) UpdateGameInfo(cfg UIConfig) {
+func (gw *GameWindow) UpdateGameInfo(cfg Config) {
 	text := fmt.Sprintf("Ведущий: %s\nРазмер: %s\nЕда: %s",
 		cfg.MasterName, cfg.Size, cfg.Food)
 
@@ -165,7 +165,7 @@ func (gw *GameWindow) UpdateGameInfo(cfg UIConfig) {
 	})
 }
 
-func (gw *GameWindow) UpdateGamesList(games []UIGame) {
+func (gw *GameWindow) UpdateGamesList(games []Game) {
 	fyne.Do(func() {
 		gw.gamesContainer.RemoveAll()
 
@@ -299,7 +299,7 @@ func (gw *GameWindow) createServerListSection() fyne.CanvasObject {
 	return container.NewBorder(headerContainer, nil, nil, nil, scroll)
 }
 
-func (gw *GameWindow) addGameRow(game UIGame) {
+func (gw *GameWindow) addGameRow(game Game) {
 	joinBtn := widget.NewButton("➜", func() {
 		if gw.events.OnJoinGame != nil {
 			gw.events.OnJoinGame(game.Key)

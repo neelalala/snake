@@ -2,7 +2,7 @@ package gui
 
 import "github.com/neelalala/snake/internal/domain"
 
-type UIGame struct {
+type Game struct {
 	Key        string
 	MasterName string
 	Players    int
@@ -10,7 +10,7 @@ type UIGame struct {
 	CanJoin    bool
 }
 
-type UIConfig struct {
+type Config struct {
 	MasterName string
 	Size       string
 	Food       string
@@ -27,7 +27,7 @@ type Point struct {
 	X, Y int
 }
 
-type SnakeData struct {
+type Snake struct {
 	Body []Point
 	IsMe bool
 }
@@ -42,7 +42,7 @@ type Player struct {
 type GameState struct {
 	Width   int
 	Height  int
-	Snakes  []SnakeData
+	Snakes  []Snake
 	Food    []Point
 	Players []Player
 }
