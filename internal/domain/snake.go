@@ -62,6 +62,7 @@ type Snake struct {
 	PlayerId      int32
 	Points        []Coord
 	HeadDirection Direction
+	NextDirection Direction
 }
 
 func NewSnake(playerId int32, head Coord, direction Direction) *Snake {
@@ -73,12 +74,13 @@ func NewSnake(playerId int32, head Coord, direction Direction) *Snake {
 		PlayerId:      playerId,
 		Points:        coords,
 		HeadDirection: direction,
+		NextDirection: direction,
 	}
 }
 
 func (s *Snake) GetNextHead() Coord {
 	head := s.Points[0]
-	switch s.HeadDirection {
+	switch s.NextDirection {
 	case UP:
 		head.Y--
 	case DOWN:
@@ -97,11 +99,13 @@ func (s *Snake) Move(newHead Coord, grow bool) {
 	if !grow {
 		s.Points = s.Points[:len(s.Points)-1]
 	}
+
+	s.HeadDirection = s.NextDirection
 }
 
 func (s *Snake) Turn(d Direction) {
 	if s.HeadDirection.IsOpposite(d) {
 		return
 	}
-	s.HeadDirection = d
+	s.NextDirection = d
 }
