@@ -145,19 +145,11 @@ func (a *App) messageLoop() {
 		}
 
 		switch t := msg.Payload.Type.(type) {
-		case *pb.GameMessage_Discover:
-			if a.role == domain.RoleMaster {
-				a.sendAnnouncement(msg.Addr)
-			}
+		case *pb.GameMessage_Ping:
+			log.Printf("Ping message (not implemented)")
 
-		case *pb.GameMessage_Announcement:
-			a.handleAnnouncement(t.Announcement, msg.Addr)
-
-		case *pb.GameMessage_Join:
-			if a.role == domain.RoleMaster {
-				log.Printf("Received JOIN from %s", msg.Addr)
-				a.handleJoin(t.Join, msg.Addr, msg.Payload.GetMsgSeq())
-			}
+		case *pb.GameMessage_Steer:
+			log.Printf("Steer message (not implemented)")
 
 		case *pb.GameMessage_Ack:
 			recId := msg.Payload.GetReceiverId()
@@ -166,8 +158,28 @@ func (a *App) messageLoop() {
 				a.myID = recId
 			}
 
+		case *pb.GameMessage_State:
+			log.Printf("State message (not implemented)")
+
+		case *pb.GameMessage_Announcement:
+			a.handleAnnouncement(t.Announcement, msg.Addr)
+
+		case *pb.GameMessage_Discover:
+			if a.role == domain.RoleMaster {
+				a.sendAnnouncement(msg.Addr)
+			}
+
+		case *pb.GameMessage_Join:
+			if a.role == domain.RoleMaster {
+				log.Printf("Received JOIN from %s", msg.Addr)
+				a.handleJoin(t.Join, msg.Addr, msg.Payload.GetMsgSeq())
+			}
+
 		case *pb.GameMessage_Error:
 			log.Printf("Error: %s", t.Error.GetErrorMessage())
+
+		case *pb.GameMessage_RoleChange:
+			log.Printf("Role change message (not implemented)")
 		}
 	}
 }
