@@ -204,7 +204,7 @@ func (a *App) messageLoop() {
 		case *pb.GameMessage_Steer:
 			if a.role == domain.RoleMaster {
 				senderID := msg.Payload.GetSenderId()
-				dir := domain.Direction(t.Steer.GetDirection())
+				dir := a.protoMapper.ToDomainDirection(t.Steer.GetDirection())
 
 				a.stateMutex.Lock()
 				if snake, ok := a.gameField.Snakes[senderID]; ok {
@@ -255,7 +255,15 @@ func (a *App) messageLoop() {
 			log.Printf("Error: %s", t.Error.GetErrorMessage())
 
 		case *pb.GameMessage_RoleChange:
-			log.Printf("Role change message (not implemented)")
+			rc := t.RoleChange
+
+			if rc.GetReceiverRole() == pb.NodeRole_VIEWER {
+				log.Println("I died! Now I am a VIEWER.")
+
+				a.stateMutex.Lock()
+				a.role = domain.RoleViewer
+				a.stateMutex.Unlock()
+			}
 		}
 	}
 }
@@ -283,6 +291,37 @@ func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.
 }
 
 func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msgSeq int64) {
+	a.stateMutex.Lock()
+
+	var existingPlayerID int32 = 0
+	for id, p := range a.players {
+		if p.IpAddress == addr.IP.String() && p.Port == addr.Port {
+			existingPlayerID = id
+			break
+		}
+	}
+
+	if existingPlayerID != 0 {
+		p := a.players[existingPlayerID]
+
+		a.stateMutex.Unlock()
+
+		if p.Role == domain.RoleViewer {
+			log.Printf("Viewer %d respawning...", existingPlayerID)
+
+			p.Role = domain.RoleNormal
+			p.Score = 0
+			p.Name = joinMsg.GetPlayerName()
+
+			a.spawnSnake(existingPlayerID)
+
+			ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
+			a.network.Send(ack, addr)
+			return
+		} else {
+			return
+		}
+	}
 	newPlayerID := generateID()
 
 	newPlayer := &domain.Player{
@@ -296,7 +335,6 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 		Addr:      addr,
 	}
 
-	a.stateMutex.Lock()
 	a.players[newPlayerID] = newPlayer
 	a.spawnSnake(newPlayerID)
 	a.stateMutex.Unlock()
@@ -367,7 +405,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 
 			a.stateMutex.Lock()
 
-			a.gameField.Update(a.players)
+			deadPlayers := a.gameField.Update(a.players)
 
 			snakesList := make([]*domain.Snake, 0, len(a.gameField.Snakes))
 			for _, s := range a.gameField.Snakes {
@@ -392,6 +430,26 @@ func (a *App) runGameLoop(ctx context.Context) {
 			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
 
 			a.stateMutex.Unlock()
+
+			for _, deadID := range deadPlayers {
+				player, exists := a.players[deadID]
+				if !exists {
+					continue
+				}
+
+				log.Printf("Player %d died, becoming VIEWER", deadID)
+
+				player.Role = domain.RoleViewer
+				player.Score = 0
+
+				if deadID != a.myID {
+					msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, player.ID, domain.RoleMaster, domain.RoleViewer)
+					a.network.Send(msg, player.Addr)
+				} else {
+					// Если умер сам Мастер — он остается мастером, но без змеи (Spectator Master)
+					// Логику "game over" для мастера можно добавить здесь
+				}
+			}
 
 			a.gui.UpdateGameState(renderState)
 

@@ -52,6 +52,21 @@ func (m *ProtoMapper) ToDomainGames(announcement *pb.GameMessage_AnnouncementMsg
 	return domainGames
 }
 
+func (m *ProtoMapper) ToDomainDirection(dir pb.Direction) domain.Direction {
+	switch dir {
+	case pb.Direction_UP:
+		return domain.UP
+	case pb.Direction_DOWN:
+		return domain.DOWN
+	case pb.Direction_LEFT:
+		return domain.LEFT
+	case pb.Direction_RIGHT:
+		return domain.RIGHT
+	default:
+		return domain.UP
+	}
+}
+
 func (m *ProtoMapper) toDomainConfig(cfg *pb.GameConfig) domain.GameConfig {
 	return domain.GameConfig{
 		Width:        cfg.GetWidth(),
