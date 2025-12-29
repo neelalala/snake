@@ -37,7 +37,7 @@ type GameWindow struct {
 	events          Events
 }
 
-func NewGameWindow(events Events) *GameWindow {
+func NewGameWindow() *GameWindow {
 	a := app.New()
 	w := a.NewWindow("Snake Game (Network)")
 	w.Resize(fyne.NewSize(1000, 600))
@@ -45,7 +45,7 @@ func NewGameWindow(events Events) *GameWindow {
 	gw := &GameWindow{
 		App:             a,
 		Window:          w,
-		events:          events,
+		events:          Events{},
 		leaderboardData: make([]Player, 0),
 	}
 
@@ -73,6 +73,22 @@ func NewGameWindow(events Events) *GameWindow {
 
 func (gw *GameWindow) Run() {
 	gw.Window.ShowAndRun()
+}
+
+func (gw *GameWindow) SetOnNewGame(f func()) {
+	gw.events.OnNewGame = f
+}
+
+func (gw *GameWindow) SetOnExit(f func()) {
+	gw.events.OnExit = f
+}
+
+func (gw *GameWindow) SetOnJoinGame(f func(gameKey string)) {
+	gw.events.OnJoinGame = f
+}
+
+func (gw *GameWindow) SetOnChangeDir(f func(d domain.Direction)) {
+	gw.events.OnChangeDir = f
 }
 
 func (gw *GameWindow) UpdateGameState(state GameState) {
@@ -302,7 +318,7 @@ func (gw *GameWindow) addGameRow(game UIGame) {
 	nameLabel := widget.NewLabelWithStyle(game.MasterName, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	nameLabel.Truncation = fyne.TextTruncateEllipsis
 
-	ipLabel := widget.NewLabelWithStyle("["+game.Ip+"]", fyne.TextAlignLeading, fyne.TextStyle{Italic: true, Monospace: true})
+	ipLabel := widget.NewLabelWithStyle("["+game.Key+"]", fyne.TextAlignLeading, fyne.TextStyle{Italic: true, Monospace: true})
 	ipLabel.Truncation = fyne.TextTruncateEllipsis
 
 	mainPart := container.NewVBox(nameLabel, ipLabel)

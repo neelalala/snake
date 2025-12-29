@@ -5,7 +5,6 @@ import "github.com/neelalala/snake/internal/domain"
 type UIGame struct {
 	Key        string
 	MasterName string
-	Ip         string
 	Players    int
 	Size       string // "40x30"
 	CanJoin    bool
