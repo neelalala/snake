@@ -1,6 +1,7 @@
 package application
 
 import (
+	"context"
 	"fmt"
 	"github.com/neelalala/snake/internal/domain"
 	"github.com/neelalala/snake/internal/infrastructure"
@@ -39,6 +40,7 @@ type App struct {
 	stateMutex sync.RWMutex
 	players    map[int32]*domain.Player
 	gameField  *domain.Field
+	cancelGame context.CancelFunc
 }
 
 func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
@@ -69,6 +71,14 @@ func (a *App) Run() {
 func (a *App) bindGUIEvents() {
 	a.gui.SetOnNewGame(func() {
 		log.Println("Starting new game as MASTER...")
+
+		if a.cancelGame != nil {
+			a.cancelGame()
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelGame = cancel
+
 		a.stateMutex.Lock()
 		a.role = domain.RoleMaster
 		a.masterAddr = nil
@@ -93,7 +103,7 @@ func (a *App) bindGUIEvents() {
 		a.gui.UpdateGamesList(nil)
 		a.gamesMutex.Unlock()
 
-		go a.runGameLoop()
+		go a.runGameLoop(ctx)
 	})
 
 	a.gui.SetOnJoinGame(func(gameKey string) {
@@ -333,7 +343,7 @@ func generateID() int32 {
 	return int32(time.Now().UnixNano() % 100000)
 }
 
-func (a *App) runGameLoop() {
+func (a *App) runGameLoop(ctx context.Context) {
 	log.Println("--- GAME LOOP STARTED ---")
 
 	delay := time.Duration(a.config.StateDelayMs) * time.Millisecond
@@ -344,47 +354,54 @@ func (a *App) runGameLoop() {
 	ticker := time.NewTicker(delay)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		if a.role != domain.RoleMaster {
+	for {
+		select {
+		case <-ctx.Done():
+			log.Println("GAME LOOP STOPPED")
 			return
-		}
 
-		a.stateMutex.Lock()
-
-		a.gameField.Update(a.players)
-
-		snakesList := make([]*domain.Snake, 0, len(a.gameField.Snakes))
-		for _, s := range a.gameField.Snakes {
-			snakesList = append(snakesList, s)
-		}
-
-		renderState := gui.DomainToGUIState(
-			a.config,
-			snakesList,
-			a.gameField.Foods,
-			a.players,
-			a.myID,
-		)
-
-		snapshot := domain.Game{
-			Config:  a.config,
-			Players: a.players,
-			Snakes:  snakesList,
-			Foods:   a.gameField.Foods,
-		}
-
-		stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
-
-		a.stateMutex.Unlock()
-
-		a.gui.UpdateGameState(renderState)
-
-		for pID, p := range a.players {
-			if pID == a.myID {
-				continue
+		case <-ticker.C:
+			if a.role != domain.RoleMaster {
+				return
 			}
-			if p.Addr != nil {
-				_ = a.network.Send(stateMsg, p.Addr)
+
+			a.stateMutex.Lock()
+
+			a.gameField.Update(a.players)
+
+			snakesList := make([]*domain.Snake, 0, len(a.gameField.Snakes))
+			for _, s := range a.gameField.Snakes {
+				snakesList = append(snakesList, s)
+			}
+
+			renderState := gui.DomainToGUIState(
+				a.config,
+				snakesList,
+				a.gameField.Foods,
+				a.players,
+				a.myID,
+			)
+
+			snapshot := domain.Game{
+				Config:  a.config,
+				Players: a.players,
+				Snakes:  snakesList,
+				Foods:   a.gameField.Foods,
+			}
+
+			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
+
+			a.stateMutex.Unlock()
+
+			a.gui.UpdateGameState(renderState)
+
+			for pID, p := range a.players {
+				if pID == a.myID {
+					continue
+				}
+				if p.Addr != nil {
+					_ = a.network.Send(stateMsg, p.Addr)
+				}
 			}
 		}
 	}
