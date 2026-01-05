@@ -18,13 +18,11 @@ const (
 )
 
 type Player struct {
-	Name      string
-	ID        int32
-	IpAddress string
-	Port      int
-	Role      NodeRole
-	Type      PlayerType
-	Score     int
+	Name  string
+	ID    int32
+	Role  NodeRole
+	Type  PlayerType
+	Score int
 
 	Addr *net.UDPAddr
 }
@@ -39,6 +37,4 @@ func (p *Player) IsViewer() bool {
 
 func (p *Player) UpdateAddress(addr *net.UDPAddr) {
 	p.Addr = addr
-	p.IpAddress = addr.IP.String()
-	p.Port = addr.Port
 }

@@ -378,7 +378,7 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 
 	var existingPlayerID int32 = 0
 	for id, p := range a.players {
-		if p.IpAddress == addr.IP.String() && p.Port == addr.Port {
+		if p.Addr == addr {
 			existingPlayerID = id
 			break
 		}
@@ -408,14 +408,12 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 	newPlayerID := generateID()
 
 	newPlayer := &domain.Player{
-		ID:        newPlayerID,
-		Name:      joinMsg.GetPlayerName(),
-		Role:      domain.RoleNormal,
-		Type:      domain.TypeHuman,
-		Score:     0,
-		IpAddress: addr.IP.String(),
-		Port:      addr.Port,
-		Addr:      addr,
+		ID:    newPlayerID,
+		Name:  joinMsg.GetPlayerName(),
+		Role:  domain.RoleNormal,
+		Type:  domain.TypeHuman,
+		Score: 0,
+		Addr:  addr,
 	}
 
 	a.players[newPlayerID] = newPlayer

@@ -186,11 +186,9 @@ func (b *ProtoBuilder) toProtoPlayers(players map[int32]*domain.Player) *pb.Game
 			Type:  b.toProtoPlayerType(p.Type).Enum(),
 		}
 
-		if p.IpAddress != "" {
-			pbPlayer.IpAddress = proto.String(p.IpAddress)
-		}
-		if p.Port != 0 {
-			pbPlayer.Port = proto.Int32(int32(p.Port))
+		if p.Addr != nil {
+			pbPlayer.IpAddress = proto.String(p.Addr.IP.String())
+			pbPlayer.Port = proto.Int32(int32(p.Addr.Port))
 		}
 
 		pbPlayers = append(pbPlayers, pbPlayer)

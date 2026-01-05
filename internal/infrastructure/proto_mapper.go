@@ -82,13 +82,11 @@ func (m *ProtoMapper) toDomainPlayers(pbPlayers *pb.GamePlayers) map[int32]*doma
 	players := make(map[int32]*domain.Player)
 	for _, p := range pbPlayers.GetPlayers() {
 		players[p.GetId()] = &domain.Player{
-			ID:        p.GetId(),
-			Name:      p.GetName(),
-			Role:      m.toDomainRole(p.GetRole()),
-			Score:     int(p.GetScore()), // domain.Player.Score обычно int
-			Type:      m.toDomainPlayerType(p.GetType()),
-			IpAddress: p.GetIpAddress(),
-			Port:      int(p.GetPort()),
+			ID:    p.GetId(),
+			Name:  p.GetName(),
+			Role:  m.toDomainRole(p.GetRole()),
+			Score: int(p.GetScore()), // domain.Player.Score обычно int
+			Type:  m.toDomainPlayerType(p.GetType()),
 		}
 	}
 	return players
