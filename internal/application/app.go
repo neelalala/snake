@@ -37,6 +37,7 @@ type App struct {
 	gamesMutex sync.Mutex
 	knownGames map[string]discoveredGame
 
+	// Only for master
 	stateMutex sync.RWMutex
 	players    map[int32]*domain.Player
 	game       *domain.Game
