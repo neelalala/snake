@@ -131,7 +131,7 @@ func (a *App) bindGUIEvents() {
 			a.nextSeq(),
 			"Player_"+fmt.Sprint(a.myID),
 			discGame.game.Name,
-			pb.NodeRole_NORMAL,
+			domain.RoleNormal,
 		)
 		a.network.Send(msg, addr)
 	})

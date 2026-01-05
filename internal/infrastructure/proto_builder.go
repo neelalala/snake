@@ -86,7 +86,7 @@ func (b *ProtoBuilder) NewDiscoveryMsg(seq int64, senderID int32) *pb.GameMessag
 	}
 }
 
-func (b *ProtoBuilder) NewJoinMsg(seq int64, name, gameName string, role pb.NodeRole) *pb.GameMessage {
+func (b *ProtoBuilder) NewJoinMsg(seq int64, name, gameName string, role domain.NodeRole) *pb.GameMessage {
 	return &pb.GameMessage{
 		MsgSeq: proto.Int64(seq),
 		Type: &pb.GameMessage_Join{
@@ -94,7 +94,7 @@ func (b *ProtoBuilder) NewJoinMsg(seq int64, name, gameName string, role pb.Node
 				PlayerType:    pb.PlayerType_HUMAN.Enum(),
 				PlayerName:    proto.String(name),
 				GameName:      proto.String(gameName),
-				RequestedRole: role.Enum(),
+				RequestedRole: b.toProtoRole(role).Enum(),
 			},
 		},
 	}
