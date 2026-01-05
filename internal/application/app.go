@@ -39,7 +39,7 @@ type App struct {
 
 	stateMutex sync.RWMutex
 	players    map[int32]*domain.Player
-	gameField  *domain.Field
+	game       *domain.Game
 	cancelGame context.CancelFunc
 
 	deputyID int32
@@ -81,7 +81,7 @@ func (a *App) bindGUIEvents() {
 		a.stateMutex.Lock()
 		a.role = domain.RoleMaster
 		a.masterAddr = nil
-		a.gameField = domain.NewField(a.config)
+		a.game = domain.NewGame(a.config)
 
 		me := &domain.Player{
 			Name: a.myName,
@@ -94,7 +94,7 @@ func (a *App) bindGUIEvents() {
 
 		a.spawnSnake(a.myID)
 
-		a.gameField.SpawnFood()
+		a.game.SpawnFood()
 		a.stateMutex.Unlock()
 
 		a.gamesMutex.Lock()
@@ -139,8 +139,8 @@ func (a *App) bindGUIEvents() {
 	a.gui.SetOnChangeDir(func(d domain.Direction) {
 		if a.role == domain.RoleMaster {
 			a.stateMutex.Lock()
-			if a.gameField != nil {
-				if snake, ok := a.gameField.Snakes[a.myID]; ok {
+			if a.game != nil {
+				if snake, ok := a.game.Snakes[a.myID]; ok {
 					snake.Turn(d)
 				}
 			}
@@ -212,7 +212,7 @@ func (a *App) messageLoop() {
 				dir := a.protoMapper.ToDomainDirection(t.Steer.GetDirection())
 
 				a.stateMutex.Lock()
-				if snake, ok := a.gameField.Snakes[senderID]; ok {
+				if snake, ok := a.game.Snakes[senderID]; ok {
 					snake.Turn(dir)
 				}
 				a.stateMutex.Unlock()
@@ -246,13 +246,13 @@ func (a *App) messageLoop() {
 			a.stateMutex.Lock()
 			a.players = gameState.Players
 
-			if a.gameField == nil {
-				a.gameField = domain.NewField(cfg)
+			if a.game == nil {
+				a.game = domain.NewGame(cfg)
 			}
-			a.gameField.Foods = gameState.Foods
-			a.gameField.Snakes = make(map[int32]*domain.Snake)
+			a.game.Foods = gameState.Foods
+			a.game.Snakes = make(map[int32]*domain.Snake)
 			for _, s := range gameState.Snakes {
-				a.gameField.Snakes[s.PlayerId] = s
+				a.game.Snakes[s.PlayerId] = s
 			}
 			a.stateMutex.Unlock()
 
@@ -301,8 +301,8 @@ func (a *App) messageLoop() {
 				a.deputyID = 0
 
 				delete(a.players, senderID)
-				if a.gameField != nil {
-					delete(a.gameField.Snakes, senderID)
+				if a.game != nil {
+					delete(a.game.Snakes, senderID)
 				}
 
 				ctx, cancel := context.WithCancel(context.Background())
@@ -334,7 +334,7 @@ func (a *App) messageLoop() {
 			if senderRole == pb.NodeRole_VIEWER {
 				if a.role == domain.RoleMaster {
 					a.stateMutex.Lock()
-					delete(a.gameField.Snakes, senderID)
+					delete(a.game.Snakes, senderID)
 					delete(a.players, senderID)
 
 					log.Printf("Player %d left the game.", senderID)
@@ -489,17 +489,17 @@ func (a *App) runGameLoop(ctx context.Context) {
 
 			a.stateMutex.Lock()
 
-			deadPlayers := a.gameField.Update(a.players)
+			deadPlayers := a.game.Update()
 
 			snakesList := make(map[int32]*domain.Snake)
-			for _, s := range a.gameField.Snakes {
+			for _, s := range a.game.Snakes {
 				snakesList[s.PlayerId] = s
 			}
 
 			renderState := gui.DomainToGUIState(
 				a.config,
 				snakesList,
-				a.gameField.Foods,
+				a.game.Foods,
 				a.players,
 				a.myID,
 			)
@@ -508,7 +508,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 				Config:  a.config,
 				Players: a.players,
 				Snakes:  snakesList,
-				Foods:   a.gameField.Foods,
+				Foods:   a.game.Foods,
 			}
 
 			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
@@ -565,7 +565,7 @@ func (a *App) spawnSnake(playerID int32) {
 
 	snake := domain.NewSnake(playerID, head, d)
 
-	a.gameField.Snakes[playerID] = snake
+	a.game.Snakes[playerID] = snake
 }
 
 func (a *App) getGame() domain.Game {
@@ -593,7 +593,7 @@ func (a *App) LeaveGame() {
 	a.role = domain.RoleNormal
 	a.masterAddr = nil
 	a.players = make(map[int32]*domain.Player)
-	a.gameField = nil
+	a.game = nil
 
 	a.myID = generateID()
 
