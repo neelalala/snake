@@ -256,6 +256,9 @@ func (gw *GameWindow) createLeaderboardSection() fyne.CanvasObject {
 			if p.IsMaster {
 				text += " ⭐"
 			}
+			if p.IsDeputy {
+				text += " 🌟"
+			}
 			label := o.(*widget.Label)
 			label.SetText(text)
 

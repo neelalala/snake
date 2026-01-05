@@ -40,6 +40,7 @@ type Player struct {
 	Score    int
 	IsMe     bool
 	IsMaster bool
+	IsDeputy bool
 }
 
 type GameState struct {
