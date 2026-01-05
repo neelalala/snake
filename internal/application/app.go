@@ -491,9 +491,9 @@ func (a *App) runGameLoop(ctx context.Context) {
 
 			deadPlayers := a.gameField.Update(a.players)
 
-			snakesList := make([]*domain.Snake, 0, len(a.gameField.Snakes))
+			snakesList := make(map[int32]*domain.Snake)
 			for _, s := range a.gameField.Snakes {
-				snakesList = append(snakesList, s)
+				snakesList[s.PlayerId] = s
 			}
 
 			renderState := gui.DomainToGUIState(
@@ -536,8 +536,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 					msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, player.ID, domain.RoleMaster, domain.RoleViewer)
 					a.network.Send(msg, player.Addr)
 				} else {
-					// Если умер сам Мастер — он остается мастером, но без змеи (Spectator Master)
-					// Логику "game over" для мастера можно добавить здесь
+					// TODO master died
 				}
 			}
 

@@ -209,12 +209,12 @@ func (b *ProtoBuilder) toProtoFoods(foods []domain.Coord) []*pb.GameState_Coord 
 	return pbFoods
 }
 
-func (b *ProtoBuilder) toProtoSnakes(snakes []*domain.Snake) []*pb.GameState_Snake {
+func (b *ProtoBuilder) toProtoSnakes(snakes map[int32]*domain.Snake) []*pb.GameState_Snake {
 	pbSnakes := make([]*pb.GameState_Snake, 0, len(snakes))
 
 	for _, s := range snakes {
 		pbSnake := &pb.GameState_Snake{
-			PlayerId:      proto.Int32(int32(s.PlayerId)),
+			PlayerId:      proto.Int32(s.PlayerId),
 			State:         b.toProtoSnakeState(s.State).Enum(),
 			HeadDirection: b.toProtoDirection(s.HeadDirection).Enum(),
 			Points:        b.compressSnakePoints(s.Points),

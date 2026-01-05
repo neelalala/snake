@@ -22,9 +22,11 @@ func (m *ProtoMapper) ToDomainGame(pbState *pb.GameState, config domain.GameConf
 		})
 	}
 
-	snakes := make([]*domain.Snake, 0, len(pbState.GetSnakes()))
+	snakes := make(map[int32]*domain.Snake)
 	for _, s := range pbState.GetSnakes() {
-		snakes = append(snakes, m.toDomainSnake(s, config.Width, config.Height))
+		ds := m.toDomainSnake(s, config.Width, config.Height)
+		snakes[ds.PlayerId] = ds
+		//snakes = append(snakes, m.toDomainSnake(s, config.Width, config.Height))
 	}
 
 	return &domain.Game{

@@ -52,7 +52,7 @@ type GameState struct {
 
 func DomainToGUIState(
 	config domain.GameConfig,
-	snakes []*domain.Snake,
+	snakes map[int32]*domain.Snake,
 	foods []domain.Coord,
 	players map[int32]*domain.Player,
 	myID int32,

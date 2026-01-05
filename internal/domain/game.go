@@ -5,7 +5,7 @@ type Game struct {
 	Name       string
 	CanJoin    bool
 	StateOrder int32
-	Snakes     []*Snake
+	Snakes     map[int32]*Snake
 	Foods      []Coord
 	Players    map[int32]*Player
 }
