@@ -94,14 +94,16 @@ func (g *Game) Update() (deadIDs []int32) {
 		}
 	}
 
-	// Found dead snakes
+	// Fill grid with snakes body
 	for id, snake := range g.Snakes {
-		// Fill grid with snakes body
 		for i := 1; i < len(snake.Points); i++ { // Skipping head
 			p := snake.Points[i]
 			g.grid[p.Y][p.X] = Cell{Type: CellSnake, PlayerID: id}
 		}
+	}
 
+	// Found dead snakes
+	for id, snake := range g.Snakes {
 		head := snake.Points[0]
 
 		// Head to head (no one gets score, all die)
@@ -117,7 +119,7 @@ func (g *Game) Update() (deadIDs []int32) {
 
 			killerID := cell.PlayerID
 			if killerID != id {
-				if p, ok := g.Players[id]; ok {
+				if p, ok := g.Players[killerID]; ok {
 					p.Score++
 				}
 			}
