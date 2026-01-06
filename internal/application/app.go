@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+var discoveredGameExpirationTime = 3 * time.Second
+
 type discoveredGame struct {
 	game     *domain.Game
 	lastSeen time.Time
@@ -180,7 +182,7 @@ func (a *App) cleanupOldGames() {
 
 	changed := false
 	now := time.Now()
-	expiry := 3 * time.Second
+	expiry := discoveredGameExpirationTime
 
 	for key, game := range a.knownGames {
 		if now.Sub(game.lastSeen) > expiry {
