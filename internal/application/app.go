@@ -128,11 +128,10 @@ func (a *App) bindGUIEvents() {
 		}
 
 		log.Printf("Joining game %s (%s)...", discGame.game.Name, gameKey)
-		log.Printf("Joining... Config: %dx%d", discGame.game.Config.Width, discGame.game.Config.Height)
 
 		msg := a.protoBuilder.NewJoinMsg(
 			a.nextSeq(),
-			"Player_"+fmt.Sprint(a.myID),
+			a.myName,
 			discGame.game.Name,
 			domain.RoleNormal,
 		)
@@ -177,28 +176,6 @@ func (a *App) discoveryLoop() {
 	}
 }
 
-func (a *App) cleanupOldGames() {
-	a.gamesMutex.Lock()
-
-	changed := false
-	now := time.Now()
-	expiry := discoveredGameExpirationTime
-
-	for key, game := range a.knownGames {
-		if now.Sub(game.lastSeen) > expiry {
-			delete(a.knownGames, key)
-			changed = true
-			log.Printf("Game %s expired", key)
-		}
-	}
-
-	a.gamesMutex.Unlock()
-
-	if changed {
-		a.updateGUIList()
-	}
-}
-
 func (a *App) messageLoop() {
 	for msg := range a.network.IncomingMessages() {
 		if msg.Payload.GetSenderId() == a.myID {
@@ -207,150 +184,169 @@ func (a *App) messageLoop() {
 
 		switch t := msg.Payload.Type.(type) {
 		case *pb.GameMessage_Ping:
-			log.Printf("Ping message (not implemented)")
+			a.handlePing(msg.Payload.GetSenderId())
 
 		case *pb.GameMessage_Steer:
-			if a.role == domain.RoleMaster {
-				senderID := msg.Payload.GetSenderId()
-				dir := a.protoMapper.ToDomainDirection(t.Steer.GetDirection())
-
-				a.stateMutex.Lock()
-				if snake, ok := a.game.Snakes[senderID]; ok {
-					snake.Turn(dir)
-				}
-				a.stateMutex.Unlock()
-			}
+			a.handleSteer(msg.Payload.GetSenderId(), a.protoMapper.ToDomainDirection(t.Steer.GetDirection()), msg.Payload.GetMsgSeq())
 
 		case *pb.GameMessage_Ack:
-			recId := msg.Payload.GetReceiverId()
-
-			a.stateMutex.Lock()
-			if recId != 0 {
-				if a.myID != recId {
-					a.myID = recId
-				}
-
-				a.masterAddr = msg.Addr
-
-				if a.role == domain.RoleViewer {
-					a.role = domain.RoleNormal
-				}
-			}
-			a.stateMutex.Unlock()
+			a.handleAck(msg.Payload.GetReceiverId(), msg.Addr)
 
 		case *pb.GameMessage_State:
-			a.stateMutex.RLock()
-			cfg := a.config
-			myID := a.myID
-			a.stateMutex.RUnlock()
-
-			gameState := a.protoMapper.ToDomainGame(t.State.GetState(), cfg)
-
-			a.stateMutex.Lock()
-			a.players = gameState.Players
-
-			if a.game == nil {
-				a.game = domain.NewGame(cfg)
-			}
-			a.game.Foods = gameState.Foods
-			a.game.Snakes = make(map[int32]*domain.Snake)
-			for _, s := range gameState.Snakes {
-				a.game.Snakes[s.PlayerId] = s
-			}
-			a.stateMutex.Unlock()
-
-			renderState := gui.DomainToGUIState(
-				gameState.Config,
-				gameState.Snakes,
-				gameState.Foods,
-				gameState.Players,
-				myID,
-			)
-
-			if gameState.Config.Width == 0 || gameState.Config.Height == 0 {
-				log.Println("WARNING: Received State with 0x0 Config! Rendering skipped.")
-			} else {
-				a.gui.UpdateGameState(renderState)
-			}
+			a.handleStateMsg(t.State, msg.Payload.GetSenderId())
 
 		case *pb.GameMessage_Announcement:
 			a.handleAnnouncement(t.Announcement, msg.Addr)
 
 		case *pb.GameMessage_Discover:
-			if a.role == domain.RoleMaster {
-				a.sendAnnouncement(msg.Addr)
-			}
+			a.handleDiscoverMsg(msg.Addr)
 
 		case *pb.GameMessage_Join:
-			if a.role == domain.RoleMaster {
-				log.Printf("Received JOIN from %s", msg.Addr)
-				a.handleJoin(t.Join, msg.Addr, msg.Payload.GetMsgSeq())
-			}
+			a.handleJoin(t.Join, msg.Addr, msg.Payload.GetMsgSeq())
 
 		case *pb.GameMessage_Error:
-			log.Printf("Error: %s", t.Error.GetErrorMessage())
+			a.handleErrorMsg(t.Error)
 
 		case *pb.GameMessage_RoleChange:
-			senderRole := t.RoleChange.GetSenderRole()
-			receiverRole := t.RoleChange.GetReceiverRole()
-			senderID := msg.Payload.GetSenderId()
-
-			if receiverRole == pb.NodeRole_MASTER {
-				log.Println("!!! I AM BECOMING THE MASTER !!!")
-
-				a.stateMutex.Lock()
-				a.role = domain.RoleMaster
-				a.masterAddr = nil
-				a.deputyID = 0
-
-				delete(a.players, senderID)
-				if a.game != nil {
-					delete(a.game.Snakes, senderID)
-				}
-
-				ctx, cancel := context.WithCancel(context.Background())
-				a.cancelGame = cancel
-				go a.runGameLoop(ctx)
-
-				a.assignDeputy()
-
-				a.stateMutex.Unlock()
-				break
-			}
-
-			if receiverRole == pb.NodeRole_DEPUTY {
-				log.Println("I am now the DEPUTY!")
-				a.stateMutex.Lock()
-				a.role = domain.RoleDeputy
-				a.stateMutex.Unlock()
-				break
-			}
-
-			if receiverRole == pb.NodeRole_VIEWER {
-				log.Println("I died! Now I am a VIEWER.")
-				a.stateMutex.Lock()
-				a.role = domain.RoleViewer
-				a.stateMutex.Unlock()
-				break
-			}
-
-			if senderRole == pb.NodeRole_VIEWER {
-				if a.role == domain.RoleMaster {
-					a.stateMutex.Lock()
-					delete(a.game.Snakes, senderID)
-					delete(a.players, senderID)
-
-					log.Printf("Player %d left the game.", senderID)
-
-					if senderID == a.deputyID {
-						a.assignDeputy()
-					}
-					a.stateMutex.Unlock()
-				}
-				break
-			}
+			a.handleRoleChangeMsg(t.RoleChange, msg.Payload.GetSenderId())
 		}
 	}
+}
+
+func (a *App) requiresAck(msg *pb.GameMessage) bool {
+	switch msg.Type.(type) {
+	case *pb.GameMessage_Announcement, *pb.GameMessage_Discover, *pb.GameMessage_Ack:
+		return false
+	default:
+		return true
+	}
+}
+
+func (a *App) handleStateMsg(stateMsg *pb.GameMessage_StateMsg, senderID int32) {
+	a.stateMutex.RLock()
+	cfg := a.config
+	myID := a.myID
+	a.stateMutex.RUnlock()
+
+	gameState := a.protoMapper.ToDomainGame(stateMsg.GetState(), cfg)
+
+	a.stateMutex.Lock()
+	a.players = gameState.Players
+
+	if a.game == nil {
+		a.game = domain.NewGame(cfg)
+	}
+	a.game.Foods = gameState.Foods
+	a.game.Snakes = make(map[int32]*domain.Snake)
+	for _, s := range gameState.Snakes {
+		a.game.Snakes[s.PlayerId] = s
+	}
+	a.stateMutex.Unlock()
+
+	renderState := gui.DomainToGUIState(
+		gameState.Config,
+		gameState.Snakes,
+		gameState.Foods,
+		gameState.Players,
+		myID,
+	)
+
+	if gameState.Config.Width == 0 || gameState.Config.Height == 0 {
+		log.Println("WARNING: Received State with 0x0 Config! Rendering skipped.")
+	} else {
+		a.gui.UpdateGameState(renderState)
+	}
+}
+
+func (a *App) handleRoleChangeMsg(rc *pb.GameMessage_RoleChangeMsg, senderID int32) {
+	senderRole := rc.GetSenderRole()
+	receiverRole := rc.GetReceiverRole()
+
+	if receiverRole == pb.NodeRole_MASTER {
+		log.Println("I am a master now")
+
+		a.stateMutex.Lock()
+		a.role = domain.RoleMaster
+		a.masterAddr = nil
+		a.deputyID = 0
+
+		delete(a.players, senderID)
+		if a.game != nil {
+			delete(a.game.Snakes, senderID)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelGame = cancel
+		go a.runGameLoop(ctx)
+
+		a.assignDeputy()
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if receiverRole == pb.NodeRole_DEPUTY {
+		log.Println("I am a deputy now")
+		a.stateMutex.Lock()
+		a.role = domain.RoleDeputy
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if receiverRole == pb.NodeRole_VIEWER {
+		log.Println("I died, mow I am a viewer now")
+		a.stateMutex.Lock()
+		a.role = domain.RoleViewer
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if senderRole == pb.NodeRole_VIEWER {
+		if a.role == domain.RoleMaster {
+			a.stateMutex.Lock()
+			delete(a.game.Snakes, senderID)
+			delete(a.players, senderID)
+
+			log.Printf("Player %d left the game.", senderID)
+
+			if senderID == a.deputyID {
+				a.assignDeputy()
+			}
+			a.stateMutex.Unlock()
+		}
+		return
+	}
+}
+
+// TODO
+func (a *App) handlePing(senderID int32) {
+	log.Printf("Ping from %d", senderID)
+}
+
+// TODO handle msg seq
+func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
+	if a.role == domain.RoleMaster {
+		a.stateMutex.Lock()
+		if snake, ok := a.game.Snakes[senderID]; ok {
+			snake.Turn(dir)
+		}
+		a.stateMutex.Unlock()
+	}
+}
+
+func (a *App) handleAck(recId int32, addr *net.UDPAddr) {
+	a.stateMutex.Lock()
+	if recId != 0 {
+		if a.myID != recId {
+			a.myID = recId
+		}
+
+		a.masterAddr = addr
+
+		if a.role == domain.RoleViewer {
+			a.role = domain.RoleNormal
+		}
+	}
+	a.stateMutex.Unlock()
 }
 
 func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.UDPAddr) {
@@ -375,59 +371,96 @@ func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.
 	a.updateGUIList()
 }
 
-func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msgSeq int64) {
-	a.stateMutex.Lock()
-
-	var existingPlayerID int32 = 0
-	for id, p := range a.players {
-		if p.Addr == addr {
-			existingPlayerID = id
-			break
-		}
+func (a *App) handleDiscoverMsg(addr *net.UDPAddr) {
+	if a.role == domain.RoleMaster {
+		a.sendAnnouncement(addr)
 	}
+}
 
-	if existingPlayerID != 0 {
-		p := a.players[existingPlayerID]
+func (a *App) handleErrorMsg(errMsg *pb.GameMessage_ErrorMsg) {
+	log.Printf("Received Error: %s", errMsg.GetErrorMessage())
+}
 
+func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msgSeq int64) {
+	log.Printf("Received JOIN from %s", addr)
+	if a.role == domain.RoleMaster {
+		a.stateMutex.Lock()
+
+		var existingPlayerID int32 = 0
+		for id, p := range a.players {
+			if p.Addr != nil && p.Addr.String() == addr.String() {
+				existingPlayerID = id
+				break
+			}
+		}
+
+		if existingPlayerID != 0 {
+			p := a.players[existingPlayerID]
+
+			if p.Role == domain.RoleViewer {
+				log.Printf("Viewer %d respawning...", existingPlayerID)
+
+				p.Role = domain.RoleNormal
+				p.Score = 0
+				p.Name = joinMsg.GetPlayerName()
+
+				a.spawnSnake(existingPlayerID)
+				a.stateMutex.Unlock()
+
+				ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
+				a.network.Send(ack, addr)
+				return
+			} else {
+				a.stateMutex.Unlock()
+				ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
+				a.network.Send(ack, addr)
+				return
+			}
+		}
+		newPlayerID := generateID()
+
+		newPlayer := &domain.Player{
+			ID:    newPlayerID,
+			Name:  joinMsg.GetPlayerName(),
+			Role:  domain.RoleNormal,
+			Type:  domain.TypeHuman,
+			Score: 0,
+			Addr:  addr,
+		}
+
+		a.players[newPlayerID] = newPlayer
+		a.spawnSnake(newPlayerID)
 		a.stateMutex.Unlock()
 
-		if p.Role == domain.RoleViewer {
-			log.Printf("Viewer %d respawning...", existingPlayerID)
+		log.Printf("Added new player: %s (ID: %d)", newPlayer.Name, newPlayer.ID)
 
-			p.Role = domain.RoleNormal
-			p.Score = 0
-			p.Name = joinMsg.GetPlayerName()
+		a.assignDeputy()
 
-			a.spawnSnake(existingPlayerID)
+		ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, newPlayerID)
+		a.network.Send(ack, addr)
+	}
+}
 
-			ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
-			a.network.Send(ack, addr)
-			return
-		} else {
-			return
+func (a *App) cleanupOldGames() {
+	a.gamesMutex.Lock()
+
+	changed := false
+	now := time.Now()
+	expiry := discoveredGameExpirationTime
+
+	for key, game := range a.knownGames {
+		if now.Sub(game.lastSeen) > expiry {
+			delete(a.knownGames, key)
+			changed = true
+			log.Printf("Game %s expired", key)
 		}
 	}
-	newPlayerID := generateID()
 
-	newPlayer := &domain.Player{
-		ID:    newPlayerID,
-		Name:  joinMsg.GetPlayerName(),
-		Role:  domain.RoleNormal,
-		Type:  domain.TypeHuman,
-		Score: 0,
-		Addr:  addr,
+	a.gamesMutex.Unlock()
+
+	if changed {
+		a.updateGUIList()
 	}
-
-	a.players[newPlayerID] = newPlayer
-	a.spawnSnake(newPlayerID)
-	a.stateMutex.Unlock()
-
-	log.Printf("Added new player: %s (ID: %d)", newPlayer.Name, newPlayer.ID)
-
-	a.assignDeputy()
-
-	ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, newPlayerID)
-	a.network.Send(ack, addr)
 }
 
 func (a *App) updateGUIList() {
@@ -497,6 +530,14 @@ func (a *App) runGameLoop(ctx context.Context) {
 				snakesList[s.PlayerId] = s
 			}
 
+			snapshot := domain.Game{
+				Config:  a.config,
+				Players: a.players,
+				Snakes:  snakesList,
+				Foods:   a.game.Foods,
+			}
+			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
+
 			renderState := gui.DomainToGUIState(
 				a.config,
 				snakesList,
@@ -504,45 +545,15 @@ func (a *App) runGameLoop(ctx context.Context) {
 				a.players,
 				a.myID,
 			)
-
-			snapshot := domain.Game{
-				Config:  a.config,
-				Players: a.players,
-				Snakes:  snakesList,
-				Foods:   a.game.Foods,
-			}
-
-			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
+			a.gui.UpdateGameState(renderState)
 
 			a.stateMutex.Unlock()
 
 			for _, deadID := range deadPlayers {
-				player, exists := a.players[deadID]
-				if !exists {
-					continue
-				}
-
-				log.Printf("Player %d died, becoming VIEWER", deadID)
-
-				player.Role = domain.RoleViewer
-				player.Score = 0
-
-				if deadID == a.deputyID {
-					log.Printf("Deputy %d died. Resetting deputy.", deadID)
-					a.deputyID = 0
-					a.assignDeputy()
-				}
-
-				if deadID != a.myID {
-					msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, player.ID, domain.RoleMaster, domain.RoleViewer)
-					a.network.Send(msg, player.Addr)
-				} else {
-					// TODO master died
-				}
+				a.handlePlayerDeath(deadID)
 			}
 
-			a.gui.UpdateGameState(renderState)
-
+			a.stateMutex.RLock()
 			for pID, p := range a.players {
 				if pID == a.myID {
 					continue
@@ -551,7 +562,39 @@ func (a *App) runGameLoop(ctx context.Context) {
 					_ = a.network.Send(stateMsg, p.Addr)
 				}
 			}
+			a.stateMutex.RUnlock()
 		}
+	}
+}
+
+func (a *App) handlePlayerDeath(deadID int32) {
+	a.stateMutex.Lock()
+	defer a.stateMutex.Unlock()
+
+	player, exists := a.players[deadID]
+	if !exists {
+		return
+	}
+
+	log.Printf("Player %d died, becoming VIEWER", deadID)
+
+	player.Role = domain.RoleViewer
+	player.Score = 0
+
+	if deadID == a.deputyID {
+		log.Printf("Deputy %d died. Resetting deputy.", deadID)
+		a.deputyID = 0
+	}
+
+	if deadID != a.myID {
+		msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, player.ID, domain.RoleMaster, domain.RoleViewer)
+		a.network.Send(msg, player.Addr)
+	} else {
+		// TODO master died
+	}
+
+	if a.deputyID == 0 {
+		a.assignDeputy()
 	}
 }
 
