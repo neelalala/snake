@@ -9,6 +9,11 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const (
+	MulticastAddress = "239.192.0.4"
+	MulticastPort    = 9192
+)
+
 type ReceivedMessage struct {
 	Payload *pb.GameMessage
 	Addr    *net.UDPAddr
@@ -32,24 +37,15 @@ func NewNetworkManager(port int) (*NetworkManager, error) {
 		return nil, fmt.Errorf("unicast listen error: %w", err)
 	}
 
-	groupAddr, err := net.ResolveUDPAddr("udp", "239.192.0.4:9192")
+	groupAddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", MulticastAddress, MulticastPort))
 	if err != nil {
 		return nil, err
 	}
 
 	mConn, err := net.ListenMulticastUDP("udp", nil, groupAddr)
 	if err != nil {
-		// Не падаем, если порт занят (например, другой копией игры на том же компе),
-		// но на localhost это может помешать, если SO_REUSEADDR не сработает автоматом.
-		// В Go ListenMulticastUDP обычно пытается использовать SO_REUSEADDR.
-		log.Printf("Warning: failed to bind multicast: %v", err)
+		return nil, fmt.Errorf("multicast listen error: %w", err)
 	}
-
-	// Включаем Loopback, чтобы слышать себя (полезно для отладки, но необязательно)
-	// if mConn != nil {
-	//    f, _ := mConn.File()
-	//    syscall.SetsockoptInt(int(f.Fd()), syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 1)
-	// }
 
 	return &NetworkManager{
 		unicastConn:   uConn,
@@ -61,10 +57,7 @@ func NewNetworkManager(port int) (*NetworkManager, error) {
 
 func (n *NetworkManager) Start() {
 	go n.listenLoop(n.unicastConn, "UNICAST")
-
-	if n.multicastConn != nil {
-		go n.listenLoop(n.multicastConn, "MULTICAST")
-	}
+	go n.listenLoop(n.multicastConn, "MULTICAST")
 }
 
 func (n *NetworkManager) IncomingMessages() <-chan ReceivedMessage {
