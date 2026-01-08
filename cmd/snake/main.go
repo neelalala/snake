@@ -28,7 +28,7 @@ func main() {
 		StateDelayMs: 100,
 	}
 
-	netManager, err := infrastructure.NewNetworkManager(*port)
+	netManager, err := infrastructure.NewNetworkManager(*port, 100)
 	if err != nil {
 		log.Fatalf("Failed to start network: %v", err)
 	}

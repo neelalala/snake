@@ -182,18 +182,24 @@ func (a *App) messageLoop() {
 			continue
 		}
 
+		needsAck := a.network.RequiresAck(msg.Payload)
+		if needsAck {
+			ack := a.protoBuilder.NewAckMsg(msg.Payload.GetMsgSeq(), a.myID, msg.Payload.GetSenderId())
+			a.network.Send(ack, msg.Addr)
+		}
+
 		switch t := msg.Payload.Type.(type) {
 		case *pb.GameMessage_Ping:
-			a.handlePing(msg.Payload.GetSenderId())
+			a.handlePing(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Steer:
 			a.handleSteer(msg.Payload.GetSenderId(), a.protoMapper.ToDomainDirection(t.Steer.GetDirection()), msg.Payload.GetMsgSeq())
 
 		case *pb.GameMessage_Ack:
-			a.handleAck(msg.Payload.GetReceiverId(), msg.Addr)
+			a.handleAck(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_State:
-			a.handleStateMsg(t.State, msg.Payload.GetSenderId())
+			a.handleState(t.State, msg.Payload.GetSenderId())
 
 		case *pb.GameMessage_Announcement:
 			a.handleAnnouncement(t.Announcement, msg.Addr)
@@ -213,16 +219,42 @@ func (a *App) messageLoop() {
 	}
 }
 
-func (a *App) requiresAck(msg *pb.GameMessage) bool {
-	switch msg.Type.(type) {
-	case *pb.GameMessage_Announcement, *pb.GameMessage_Discover, *pb.GameMessage_Ack:
-		return false
-	default:
-		return true
+// TODO
+func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
+	log.Printf("Ping from %d", msg.GetSenderId())
+}
+
+// TODO handle msg seq
+func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
+	if a.role == domain.RoleMaster {
+		a.stateMutex.Lock()
+		if snake, ok := a.game.Snakes[senderID]; ok {
+			snake.Turn(dir)
+		}
+		a.stateMutex.Unlock()
 	}
 }
 
-func (a *App) handleStateMsg(stateMsg *pb.GameMessage_StateMsg, senderID int32) {
+func (a *App) handleAck(msg *pb.GameMessage, addr *net.UDPAddr) {
+	a.network.ProcessAck(msg.GetMsgSeq(), addr)
+
+	recId := msg.GetReceiverId()
+	a.stateMutex.Lock()
+	if recId != 0 {
+		if a.myID != recId {
+			a.myID = recId
+		}
+
+		a.masterAddr = addr
+
+		if a.role == domain.RoleViewer {
+			a.role = domain.RoleNormal
+		}
+	}
+	a.stateMutex.Unlock()
+}
+
+func (a *App) handleState(stateMsg *pb.GameMessage_StateMsg, senderID int32) {
 	a.stateMutex.RLock()
 	cfg := a.config
 	myID := a.myID
@@ -258,97 +290,6 @@ func (a *App) handleStateMsg(stateMsg *pb.GameMessage_StateMsg, senderID int32) 
 	}
 }
 
-func (a *App) handleRoleChangeMsg(rc *pb.GameMessage_RoleChangeMsg, senderID int32) {
-	senderRole := rc.GetSenderRole()
-	receiverRole := rc.GetReceiverRole()
-
-	if receiverRole == pb.NodeRole_MASTER {
-		log.Println("I am a master now")
-
-		a.stateMutex.Lock()
-		a.role = domain.RoleMaster
-		a.masterAddr = nil
-		a.deputyID = 0
-
-		delete(a.players, senderID)
-		if a.game != nil {
-			delete(a.game.Snakes, senderID)
-		}
-
-		ctx, cancel := context.WithCancel(context.Background())
-		a.cancelGame = cancel
-		go a.runGameLoop(ctx)
-
-		a.assignDeputy()
-		a.stateMutex.Unlock()
-		return
-	}
-
-	if receiverRole == pb.NodeRole_DEPUTY {
-		log.Println("I am a deputy now")
-		a.stateMutex.Lock()
-		a.role = domain.RoleDeputy
-		a.stateMutex.Unlock()
-		return
-	}
-
-	if receiverRole == pb.NodeRole_VIEWER {
-		log.Println("I died, mow I am a viewer now")
-		a.stateMutex.Lock()
-		a.role = domain.RoleViewer
-		a.stateMutex.Unlock()
-		return
-	}
-
-	if senderRole == pb.NodeRole_VIEWER {
-		if a.role == domain.RoleMaster {
-			a.stateMutex.Lock()
-			delete(a.game.Snakes, senderID)
-			delete(a.players, senderID)
-
-			log.Printf("Player %d left the game.", senderID)
-
-			if senderID == a.deputyID {
-				a.assignDeputy()
-			}
-			a.stateMutex.Unlock()
-		}
-		return
-	}
-}
-
-// TODO
-func (a *App) handlePing(senderID int32) {
-	log.Printf("Ping from %d", senderID)
-}
-
-// TODO handle msg seq
-func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
-	if a.role == domain.RoleMaster {
-		a.stateMutex.Lock()
-		if snake, ok := a.game.Snakes[senderID]; ok {
-			snake.Turn(dir)
-		}
-		a.stateMutex.Unlock()
-	}
-}
-
-func (a *App) handleAck(recId int32, addr *net.UDPAddr) {
-	a.stateMutex.Lock()
-	if recId != 0 {
-		if a.myID != recId {
-			a.myID = recId
-		}
-
-		a.masterAddr = addr
-
-		if a.role == domain.RoleViewer {
-			a.role = domain.RoleNormal
-		}
-	}
-	a.stateMutex.Unlock()
-}
-
 func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.UDPAddr) {
 	domainGames := a.protoMapper.ToDomainGames(ann)
 	if len(domainGames) == 0 {
@@ -375,10 +316,6 @@ func (a *App) handleDiscoverMsg(addr *net.UDPAddr) {
 	if a.role == domain.RoleMaster {
 		a.sendAnnouncement(addr)
 	}
-}
-
-func (a *App) handleErrorMsg(errMsg *pb.GameMessage_ErrorMsg) {
-	log.Printf("Received Error: %s", errMsg.GetErrorMessage())
 }
 
 func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msgSeq int64) {
@@ -438,6 +375,69 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 
 		ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, newPlayerID)
 		a.network.Send(ack, addr)
+	}
+}
+
+func (a *App) handleErrorMsg(errMsg *pb.GameMessage_ErrorMsg) {
+	log.Printf("Received Error: %s", errMsg.GetErrorMessage())
+}
+
+func (a *App) handleRoleChangeMsg(rc *pb.GameMessage_RoleChangeMsg, senderID int32) {
+	senderRole := rc.GetSenderRole()
+	receiverRole := rc.GetReceiverRole()
+
+	if receiverRole == pb.NodeRole_MASTER {
+		log.Println("I am a master now")
+
+		a.stateMutex.Lock()
+		a.role = domain.RoleMaster
+		a.masterAddr = nil
+		a.deputyID = 0
+
+		delete(a.players, senderID)
+		if a.game != nil {
+			delete(a.game.Snakes, senderID)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelGame = cancel
+		go a.runGameLoop(ctx)
+
+		a.assignDeputy()
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if receiverRole == pb.NodeRole_DEPUTY {
+		log.Println("I am a deputy now")
+		a.stateMutex.Lock()
+		a.role = domain.RoleDeputy
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if receiverRole == pb.NodeRole_VIEWER {
+		log.Println("I died, mow I am a viewer now")
+		a.stateMutex.Lock()
+		a.role = domain.RoleViewer
+		a.stateMutex.Unlock()
+		return
+	}
+
+	if senderRole == pb.NodeRole_VIEWER {
+		if a.role == domain.RoleMaster {
+			a.stateMutex.Lock()
+			delete(a.game.Snakes, senderID)
+			delete(a.players, senderID)
+
+			log.Printf("Player %d left the game.", senderID)
+
+			if senderID == a.deputyID {
+				a.assignDeputy()
+			}
+			a.stateMutex.Unlock()
+		}
+		return
 	}
 }
 

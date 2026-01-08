@@ -2,11 +2,12 @@ package infrastructure
 
 import (
 	"fmt"
-	"log"
-	"net"
-
 	pb "github.com/neelalala/snake/pkg/proto"
 	"google.golang.org/protobuf/proto"
+	"log"
+	"net"
+	"sync"
+	"time"
 )
 
 const (
@@ -19,15 +20,27 @@ type ReceivedMessage struct {
 	Addr    *net.UDPAddr
 }
 
+type pendingMessage struct {
+	ReceivedMessage
+	lastSent time.Time
+}
+
 type NetworkManager struct {
 	unicastConn   *net.UDPConn
 	multicastConn *net.UDPConn
 	incomingCh    chan ReceivedMessage
 
 	multicastAddr *net.UDPAddr
+
+	retryDelay       time.Duration
+	mutex            sync.Mutex
+	pendingMessages  map[string]*pendingMessage
+	lastSentMessages map[string]time.Time
+
+	stopCh chan struct{}
 }
 
-func NewNetworkManager(port int) (*NetworkManager, error) {
+func NewNetworkManager(port, stateDelayMs int) (*NetworkManager, error) {
 	uAddr, err := net.ResolveUDPAddr("udp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		return nil, err
@@ -47,17 +60,31 @@ func NewNetworkManager(port int) (*NetworkManager, error) {
 		return nil, fmt.Errorf("multicast listen error: %w", err)
 	}
 
+	retryDelay := time.Duration(stateDelayMs/10) * time.Millisecond
+	if retryDelay < 10*time.Millisecond {
+		retryDelay = 10 * time.Millisecond
+	}
+
 	return &NetworkManager{
-		unicastConn:   uConn,
-		multicastConn: mConn,
-		incomingCh:    make(chan ReceivedMessage, 100),
-		multicastAddr: groupAddr,
+		unicastConn:      uConn,
+		multicastConn:    mConn,
+		incomingCh:       make(chan ReceivedMessage, 100),
+		multicastAddr:    groupAddr,
+		retryDelay:       retryDelay,
+		pendingMessages:  make(map[string]*pendingMessage),
+		lastSentMessages: make(map[string]time.Time),
+		stopCh:           make(chan struct{}),
 	}, nil
 }
 
 func (n *NetworkManager) Start() {
 	go n.listenLoop(n.unicastConn, "UNICAST")
 	go n.listenLoop(n.multicastConn, "MULTICAST")
+	go n.maintenanceLoop()
+}
+
+func (n *NetworkManager) Stop() {
+	close(n.stopCh)
 }
 
 func (n *NetworkManager) IncomingMessages() <-chan ReceivedMessage {
@@ -65,13 +92,25 @@ func (n *NetworkManager) IncomingMessages() <-chan ReceivedMessage {
 }
 
 func (n *NetworkManager) Send(msg *pb.GameMessage, addr *net.UDPAddr) error {
-	data, err := proto.Marshal(msg)
-	if err != nil {
+	if err := n.send(msg, addr); err != nil {
 		return err
 	}
 
-	_, err = n.unicastConn.WriteToUDP(data, addr)
-	return err
+	if n.RequiresAck(msg) {
+		key := n.makeKey(addr, msg.GetMsgSeq())
+
+		n.mutex.Lock()
+		n.pendingMessages[key] = &pendingMessage{
+			ReceivedMessage: ReceivedMessage{
+				Payload: msg,
+				Addr:    addr,
+			},
+			lastSent: time.Now(),
+		}
+		n.mutex.Unlock()
+	}
+
+	return nil
 }
 
 func (n *NetworkManager) SendMulticast(msg *pb.GameMessage) error {
@@ -84,6 +123,39 @@ func (n *NetworkManager) SendMulticast(msg *pb.GameMessage) error {
 	return err
 }
 
+func (n *NetworkManager) ProcessAck(msgSeq int64, addr *net.UDPAddr) {
+	key := n.makeKey(addr, msgSeq)
+
+	n.mutex.Lock()
+	if _, exists := n.pendingMessages[key]; exists {
+		delete(n.pendingMessages, key)
+	}
+	n.mutex.Unlock()
+}
+
+func (n *NetworkManager) RequiresAck(msg *pb.GameMessage) bool {
+	switch msg.Type.(type) {
+	case *pb.GameMessage_Announcement, *pb.GameMessage_Discover, *pb.GameMessage_Ack:
+		return false
+	default:
+		return true
+	}
+}
+
+func (n *NetworkManager) maintenanceLoop() {
+	ticker := time.NewTicker(n.retryDelay)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-n.stopCh:
+			return
+		case <-ticker.C:
+			n.checkPending()
+		}
+	}
+}
+
 func (n *NetworkManager) listenLoop(conn *net.UDPConn, label string) {
 	defer conn.Close()
 	buf := make([]byte, 4096)
@@ -91,25 +163,71 @@ func (n *NetworkManager) listenLoop(conn *net.UDPConn, label string) {
 	log.Printf("[%s] Listening on %s", label, conn.LocalAddr().String())
 
 	for {
-		readN, addr, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			log.Printf("[%s] Read error: %v", label, err)
-			continue
-		}
+		select {
+		case <-n.stopCh:
+			return
+		default:
+			conn.SetReadDeadline(time.Now().Add(time.Second))
+			readN, addr, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+					continue
+				}
+				log.Printf("[%s] Read error: %v", label, err)
+				continue
+			}
 
-		// Копируем данные, так как буфер переиспользуется
-		data := make([]byte, readN)
-		copy(data, buf[:readN])
+			data := make([]byte, readN)
+			copy(data, buf[:readN])
 
-		var msg pb.GameMessage
-		if err := proto.Unmarshal(data, &msg); err != nil {
-			log.Printf("[%s] Invalid proto from %v: %v", label, addr, err)
-			continue
-		}
+			var msg pb.GameMessage
+			if err := proto.Unmarshal(data, &msg); err != nil {
+				log.Printf("[%s] Invalid proto from %v: %v", label, addr, err)
+				continue
+			}
 
-		n.incomingCh <- ReceivedMessage{
-			Payload: &msg,
-			Addr:    addr,
+			n.incomingCh <- ReceivedMessage{
+				Payload: &msg,
+				Addr:    addr,
+			}
 		}
 	}
+}
+
+func (n *NetworkManager) send(msg *pb.GameMessage, addr *net.UDPAddr) error {
+	data, err := proto.Marshal(msg)
+	if err != nil {
+		return err
+	}
+
+	_, err = n.unicastConn.WriteToUDP(data, addr)
+	if err == nil {
+		n.mutex.Lock()
+		n.lastSentMessages[addr.String()] = time.Now()
+		n.mutex.Unlock()
+	}
+	return err
+}
+
+func (n *NetworkManager) checkPending() {
+	n.mutex.Lock()
+	defer n.mutex.Unlock()
+
+	now := time.Now()
+	for _, pMsg := range n.pendingMessages {
+		if now.Sub(pMsg.lastSent) > n.retryDelay {
+			log.Printf("Resending msg %d to %s", pMsg.Payload.GetMsgSeq(), pMsg.Addr)
+
+			data, _ := proto.Marshal(pMsg.Payload)
+			_, _ = n.unicastConn.WriteToUDP(data, pMsg.Addr)
+
+			pMsg.lastSent = now
+
+			n.lastSentMessages[n.makeKey(pMsg.Addr, pMsg.Payload.GetMsgSeq())] = now
+		}
+	}
+}
+
+func (n *NetworkManager) makeKey(addr *net.UDPAddr, seq int64) string {
+	return fmt.Sprintf("%s#%d", addr.String(), seq)
 }
