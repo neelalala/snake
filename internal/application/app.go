@@ -199,33 +199,33 @@ func (a *App) messageLoop() {
 			a.network.Send(ack, msg.Addr)
 		}
 
-		switch t := msg.Payload.Type.(type) {
+		switch msg.Payload.Type.(type) {
 		case *pb.GameMessage_Ping:
 			a.handlePing(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Steer:
-			a.handleSteer(msg.Payload.GetSenderId(), a.protoMapper.ToDomainDirection(t.Steer.GetDirection()), msg.Payload.GetMsgSeq())
+			a.handleSteer(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Ack:
 			a.handleAck(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_State:
-			a.handleState(t.State, msg.Payload.GetSenderId())
+			a.handleState(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Announcement:
-			a.handleAnnouncement(t.Announcement, msg.Addr)
+			a.handleAnnouncement(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Discover:
-			a.handleDiscoverMsg(msg.Addr)
+			a.handleDiscoverMsg(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Join:
-			a.handleJoin(t.Join, msg.Addr, msg.Payload.GetMsgSeq())
+			a.handleJoin(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_Error:
-			a.handleErrorMsg(t.Error)
+			a.handleErrorMsg(msg.Payload, msg.Addr)
 
 		case *pb.GameMessage_RoleChange:
-			a.handleRoleChangeMsg(t.RoleChange, msg.Payload.GetSenderId())
+			a.handleRoleChangeMsg(msg.Payload, msg.Addr)
 		}
 	}
 }
@@ -234,10 +234,13 @@ func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
 	//log.Printf("Ping from %d", msg.GetSenderId())
 }
 
-func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
+func (a *App) handleSteer(msg *pb.GameMessage, addr *net.UDPAddr) {
 	if a.role != domain.RoleMaster {
 		return
 	}
+	senderID := msg.GetSenderId()
+	seq := msg.GetMsgSeq()
+	dir := a.protoMapper.ToDomainDirection(msg.GetSteer().GetDirection())
 	a.stateMutex.Lock()
 	defer a.stateMutex.Unlock()
 
@@ -276,13 +279,13 @@ func (a *App) handleAck(msg *pb.GameMessage, addr *net.UDPAddr) {
 	a.stateMutex.Unlock()
 }
 
-func (a *App) handleState(stateMsg *pb.GameMessage_StateMsg, senderID int32) {
+func (a *App) handleState(msg *pb.GameMessage, addr *net.UDPAddr) {
 	a.stateMutex.RLock()
 	cfg := a.config
 	myID := a.myID
 	a.stateMutex.RUnlock()
 
-	gameState := a.protoMapper.ToDomainGame(stateMsg.GetState(), cfg)
+	gameState := a.protoMapper.ToDomainGame(msg.GetState().State, cfg)
 
 	a.stateMutex.Lock()
 	a.players = gameState.Players
@@ -312,8 +315,8 @@ func (a *App) handleState(stateMsg *pb.GameMessage_StateMsg, senderID int32) {
 	}
 }
 
-func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.UDPAddr) {
-	domainGames := a.protoMapper.ToDomainGames(ann)
+func (a *App) handleAnnouncement(msg *pb.GameMessage, addr *net.UDPAddr) {
+	domainGames := a.protoMapper.ToDomainGames(msg.GetAnnouncement())
 	if len(domainGames) == 0 {
 		return
 	}
@@ -334,13 +337,13 @@ func (a *App) handleAnnouncement(ann *pb.GameMessage_AnnouncementMsg, addr *net.
 	a.updateGUIList()
 }
 
-func (a *App) handleDiscoverMsg(addr *net.UDPAddr) {
+func (a *App) handleDiscoverMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	if a.role == domain.RoleMaster {
 		a.sendAnnouncement(addr)
 	}
 }
 
-func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msgSeq int64) {
+func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 	log.Printf("Received JOIN from %s", addr)
 	if a.role == domain.RoleMaster {
 		a.stateMutex.Lock()
@@ -361,17 +364,17 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 
 				p.Role = domain.RoleNormal
 				p.Score = 0
-				p.Name = joinMsg.GetPlayerName()
+				p.Name = msg.GetJoin().GetPlayerName()
 
 				a.spawnSnake(existingPlayerID)
 				a.stateMutex.Unlock()
 
-				ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
+				ack := a.protoBuilder.NewAckMsg(msg.GetMsgSeq(), a.myID, existingPlayerID)
 				a.network.Send(ack, addr)
 				return
 			} else {
 				a.stateMutex.Unlock()
-				ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, existingPlayerID)
+				ack := a.protoBuilder.NewAckMsg(msg.GetMsgSeq(), a.myID, existingPlayerID)
 				a.network.Send(ack, addr)
 				return
 			}
@@ -380,7 +383,7 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 
 		newPlayer := &domain.Player{
 			ID:    newPlayerID,
-			Name:  joinMsg.GetPlayerName(),
+			Name:  msg.GetJoin().GetPlayerName(),
 			Role:  domain.RoleNormal,
 			Type:  domain.TypeHuman,
 			Score: 0,
@@ -395,18 +398,29 @@ func (a *App) handleJoin(joinMsg *pb.GameMessage_JoinMsg, addr *net.UDPAddr, msg
 
 		a.assignDeputy()
 
-		ack := a.protoBuilder.NewAckMsg(msgSeq, a.myID, newPlayerID)
+		ack := a.protoBuilder.NewAckMsg(msg.GetMsgSeq(), a.myID, newPlayerID)
 		a.network.Send(ack, addr)
 	}
 }
 
-func (a *App) handleErrorMsg(errMsg *pb.GameMessage_ErrorMsg) {
-	log.Printf("Received Error: %s", errMsg.GetErrorMessage())
+func (a *App) handleErrorMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
+	log.Printf("Received Error: %s", msg.GetError().GetErrorMessage())
 }
 
-func (a *App) handleRoleChangeMsg(rc *pb.GameMessage_RoleChangeMsg, senderID int32) {
-	senderRole := rc.GetSenderRole()
-	receiverRole := rc.GetReceiverRole()
+func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
+	senderRole := msg.GetRoleChange().GetSenderRole()
+	receiverRole := msg.GetRoleChange().GetReceiverRole()
+
+	senderID := msg.GetSenderId()
+
+	if senderRole == pb.NodeRole_MASTER {
+		a.stateMutex.Lock()
+		a.masterAddr = addr
+		if p, ok := a.players[senderID]; ok {
+			p.Role = domain.RoleMaster
+		}
+		a.stateMutex.Unlock()
+	}
 
 	if receiverRole == pb.NodeRole_MASTER {
 		log.Println("I am a master now")
