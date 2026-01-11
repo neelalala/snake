@@ -13,6 +13,7 @@ import (
 const (
 	MulticastAddress = "239.192.0.4"
 	MulticastPort    = 9192
+	MaxRetries       = 10
 )
 
 type ReceivedMessage struct {
@@ -23,6 +24,7 @@ type ReceivedMessage struct {
 type pendingMessage struct {
 	ReceivedMessage
 	lastSent time.Time
+	retries  int
 }
 
 type NetworkManager struct {
@@ -106,6 +108,7 @@ func (n *NetworkManager) Send(msg *pb.GameMessage, addr *net.UDPAddr) error {
 				Addr:    addr,
 			},
 			lastSent: time.Now(),
+			retries:  0,
 		}
 		n.mutex.Unlock()
 	}
@@ -214,14 +217,22 @@ func (n *NetworkManager) checkPending() {
 	defer n.mutex.Unlock()
 
 	now := time.Now()
-	for _, pMsg := range n.pendingMessages {
+	for key, pMsg := range n.pendingMessages {
 		if now.Sub(pMsg.lastSent) > n.retryDelay {
+			if pMsg.retries >= MaxRetries {
+				log.Printf("Give up sending msg %d to %s after %d retries",
+					pMsg.Payload.GetMsgSeq(), pMsg.Addr, pMsg.retries)
+				delete(n.pendingMessages, key)
+				continue
+			}
+
 			log.Printf("Resending msg %d to %s", pMsg.Payload.GetMsgSeq(), pMsg.Addr)
 
 			data, _ := proto.Marshal(pMsg.Payload)
 			_, _ = n.unicastConn.WriteToUDP(data, pMsg.Addr)
 
 			pMsg.lastSent = now
+			pMsg.retries++
 
 			n.lastSentMessages[n.makeKey(pMsg.Addr, pMsg.Payload.GetMsgSeq())] = now
 		}

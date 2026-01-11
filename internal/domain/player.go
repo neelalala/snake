@@ -1,6 +1,9 @@
 package domain
 
-import "net"
+import (
+	"net"
+	"time"
+)
 
 type NodeRole int
 type PlayerType int
@@ -24,7 +27,8 @@ type Player struct {
 	Type  PlayerType
 	Score int
 
-	Addr *net.UDPAddr
+	Addr     *net.UDPAddr
+	LastSeen time.Time
 }
 
 func (p *Player) IsMaster() bool {

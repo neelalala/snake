@@ -182,6 +182,18 @@ func (a *App) messageLoop() {
 			continue
 		}
 
+		recID := msg.Payload.GetReceiverId()
+		if recID != 0 && recID != a.myID {
+			_, isAck := msg.Payload.Type.(*pb.GameMessage_Ack)
+			if !isAck {
+				continue
+			}
+		}
+
+		if a.role == domain.RoleMaster {
+			a.updateLastSeen(msg.Payload.GetSenderId())
+		}
+
 		needsAck := a.network.RequiresAck(msg.Payload)
 		if needsAck {
 			ack := a.protoBuilder.NewAckMsg(msg.Payload.GetMsgSeq(), a.myID, msg.Payload.GetSenderId())
@@ -219,9 +231,16 @@ func (a *App) messageLoop() {
 	}
 }
 
-// TODO
+func (a *App) updateLastSeen(id int32) {
+	a.stateMutex.Lock()
+	defer a.stateMutex.Unlock()
+	if p, ok := a.players[id]; ok {
+		p.LastSeen = time.Now()
+	}
+}
+
 func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
-	log.Printf("Ping from %d", msg.GetSenderId())
+	//log.Printf("Ping from %d", msg.GetSenderId())
 }
 
 // TODO handle msg seq
@@ -510,6 +529,8 @@ func (a *App) runGameLoop(ctx context.Context) {
 	ticker := time.NewTicker(delay)
 	defer ticker.Stop()
 
+	nodeTimeout := delay * 3
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -520,6 +541,8 @@ func (a *App) runGameLoop(ctx context.Context) {
 			if a.role != domain.RoleMaster {
 				return
 			}
+
+			a.removeInactivePlayers(nodeTimeout)
 
 			a.stateMutex.Lock()
 
@@ -553,16 +576,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 				a.handlePlayerDeath(deadID)
 			}
 
-			a.stateMutex.RLock()
-			for pID, p := range a.players {
-				if pID == a.myID {
-					continue
-				}
-				if p.Addr != nil {
-					_ = a.network.Send(stateMsg, p.Addr)
-				}
-			}
-			a.stateMutex.RUnlock()
+			a.broadcastState(stateMsg)
 		}
 	}
 }
@@ -674,6 +688,52 @@ func (a *App) handleMasterExit() {
 			log.Printf("Transferring MASTER role to %d...", a.deputyID)
 			msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, a.deputyID, domain.RoleViewer, domain.RoleMaster)
 			a.network.Send(msg, deputy.Addr)
+		}
+	}
+}
+
+func (a *App) removeInactivePlayers(timeout time.Duration) {
+	a.stateMutex.Lock()
+	defer a.stateMutex.Unlock()
+
+	now := time.Now()
+	for id, p := range a.players {
+		if id == a.myID {
+			continue
+		}
+
+		if now.Sub(p.LastSeen) > timeout {
+			log.Printf("Player %d (%s) timed out. Removing.", id, p.Name)
+
+			if a.game != nil {
+				if snake, exists := a.game.Snakes[id]; exists {
+					snake.State = domain.ZOMBIE
+				}
+			}
+
+			delete(a.players, id)
+
+			if id == a.deputyID {
+				a.deputyID = 0
+			}
+		}
+	}
+
+	if a.deputyID == 0 && len(a.players) > 1 {
+		a.assignDeputy()
+	}
+}
+
+func (a *App) broadcastState(msg *pb.GameMessage) {
+	a.stateMutex.RLock()
+	defer a.stateMutex.RUnlock()
+
+	for pID, p := range a.players {
+		if pID == a.myID {
+			continue
+		}
+		if p.Addr != nil {
+			_ = a.network.Send(msg, p.Addr)
 		}
 	}
 }
