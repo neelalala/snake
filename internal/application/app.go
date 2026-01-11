@@ -96,6 +96,7 @@ func (a *App) bindGUIEvents() {
 		}
 
 		a.players = map[int32]*domain.Player{a.myID: me}
+		a.lastSteer = make(map[int32]int64)
 
 		a.spawnSnake(a.myID)
 
@@ -632,14 +633,19 @@ func (a *App) spawnSnake(playerID int32) {
 
 func (a *App) getGame() domain.Game {
 	a.stateMutex.RLock()
+	defer a.stateMutex.RUnlock()
+
+	playersCopy := make(map[int32]*domain.Player, len(a.players))
+	for k, v := range a.players {
+		playersCopy[k] = v
+	}
+
 	announceGame := domain.Game{
 		Name:    fmt.Sprintf("%s's game", a.myName),
 		CanJoin: true,
 		Config:  a.config,
-		Players: a.players,
+		Players: playersCopy,
 	}
-
-	a.stateMutex.RUnlock()
 
 	return announceGame
 }
