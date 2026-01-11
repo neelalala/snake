@@ -645,7 +645,7 @@ func (a *App) LeaveGame() {
 }
 
 func (a *App) assignDeputy() {
-	if p, ok := a.players[a.deputyID]; ok && p.Role != domain.RoleViewer {
+	if p, ok := a.players[a.deputyID]; ok && p.Role == domain.RoleDeputy {
 		return
 	}
 
