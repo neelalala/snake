@@ -690,6 +690,23 @@ func (a *App) assignDeputy() {
 }
 
 func (a *App) handleMasterExit() {
+	if a.deputyID != 0 {
+		deputy, ok := a.players[a.deputyID]
+		if ok && deputy.Addr != nil {
+			log.Printf("Transferring Master role to Deputy %d (%s)", deputy.ID, deputy.Name)
+
+			msg := a.protoBuilder.NewRoleChangeMsg(
+				a.nextSeq(),
+				a.myID,
+				a.deputyID,
+				domain.RoleMaster,
+				domain.RoleMaster,
+			)
+
+			_ = a.network.Send(msg, deputy.Addr)
+		}
+	}
+
 	if a.cancelGame != nil {
 		a.cancelGame()
 		a.cancelGame = nil
