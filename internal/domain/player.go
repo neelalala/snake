@@ -27,8 +27,10 @@ type Player struct {
 	Type  PlayerType
 	Score int
 
-	Addr     *net.UDPAddr
-	LastSeen time.Time
+	// infrastructure fields in domain...
+	Addr            *net.UDPAddr
+	LastSeen        time.Time
+	LastSteerMsgSeq int64
 }
 
 func (p *Player) IsMaster() bool {

@@ -243,14 +243,26 @@ func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
 	//log.Printf("Ping from %d", msg.GetSenderId())
 }
 
-// TODO handle msg seq
 func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
-	if a.role == domain.RoleMaster {
-		a.stateMutex.Lock()
-		if snake, ok := a.game.Snakes[senderID]; ok {
-			snake.Turn(dir)
-		}
-		a.stateMutex.Unlock()
+	if a.role != domain.RoleMaster {
+		return
+	}
+	a.stateMutex.Lock()
+	defer a.stateMutex.Unlock()
+
+	player, playerExists := a.players[senderID]
+	if !playerExists {
+		return
+	}
+
+	if seq <= player.LastSteerMsgSeq {
+		return
+	}
+
+	player.LastSteerMsgSeq = seq
+
+	if snake, ok := a.game.Snakes[senderID]; ok {
+		snake.Turn(dir)
 	}
 }
 
@@ -515,7 +527,7 @@ func (a *App) nextSeq() int64 {
 }
 
 func generateID() int32 {
-	return int32(time.Now().UnixNano() % 100000)
+	return int32(time.Now().Unix() % 100000)
 }
 
 func (a *App) runGameLoop(ctx context.Context) {
