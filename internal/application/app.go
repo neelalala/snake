@@ -69,6 +69,7 @@ func (a *App) Run() {
 
 	go a.discoveryLoop()
 	go a.messageLoop()
+	go a.pingLoop()
 
 	a.gui.Run()
 }
@@ -746,6 +747,60 @@ func (a *App) broadcastState(msg *pb.GameMessage) {
 		}
 		if p.Addr != nil {
 			_ = a.network.Send(msg, p.Addr)
+		}
+	}
+}
+
+func (a *App) pingLoop() {
+	delayMs := a.config.StateDelayMs / 10
+	if delayMs < 10 {
+		delayMs = 10
+	}
+
+	pingInterval := time.Duration(delayMs) * time.Millisecond
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+
+	log.Printf("Ping loop started with interval: %v", pingInterval)
+
+	for {
+		select {
+		case <-ticker.C:
+			a.stateMutex.RLock()
+			myRole := a.role
+			masterAddr := a.masterAddr
+
+			playersToCheck := make([]*domain.Player, 0, len(a.players))
+			for _, p := range a.players {
+				playersToCheck = append(playersToCheck, p)
+			}
+			a.stateMutex.RUnlock()
+
+			now := time.Now()
+
+			if myRole == domain.RoleMaster {
+				for _, p := range playersToCheck {
+					if p.ID == a.myID || p.Addr == nil {
+						continue
+					}
+
+					lastSent := a.network.LastSentTo(p.Addr)
+
+					if now.Sub(lastSent) > pingInterval {
+						msg := a.protoBuilder.NewPingMessage(a.nextSeq(), a.myID)
+						_ = a.network.Send(msg, p.Addr)
+					}
+				}
+			}
+
+			if (myRole == domain.RoleNormal || myRole == domain.RoleDeputy) && masterAddr != nil {
+				lastSent := a.network.LastSentTo(masterAddr)
+
+				if now.Sub(lastSent) > pingInterval {
+					msg := a.protoBuilder.NewPingMessage(a.nextSeq(), a.myID)
+					_ = a.network.Send(msg, masterAddr)
+				}
+			}
 		}
 	}
 }

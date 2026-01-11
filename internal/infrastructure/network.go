@@ -145,6 +145,15 @@ func (n *NetworkManager) RequiresAck(msg *pb.GameMessage) bool {
 	}
 }
 
+func (n *NetworkManager) LastSentTo(addr *net.UDPAddr) time.Time {
+	if addr == nil {
+		return time.Time{}
+	}
+	n.mutex.Lock()
+	defer n.mutex.Unlock()
+	return n.lastSentMessages[addr.String()]
+}
+
 func (n *NetworkManager) maintenanceLoop() {
 	ticker := time.NewTicker(n.retryDelay)
 	defer ticker.Stop()
