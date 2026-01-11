@@ -42,10 +42,10 @@ type App struct {
 	// Only for master
 	stateMutex sync.RWMutex
 	players    map[int32]*domain.Player
+	lastSteer  map[int32]int64 // player id -> msg seq
 	game       *domain.Game
 	cancelGame context.CancelFunc
-
-	deputyID int32
+	deputyID   int32
 }
 
 func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
@@ -57,6 +57,7 @@ func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManag
 		protoMapper:  infrastructure.NewProtoMapper(),
 		knownGames:   make(map[string]discoveredGame),
 		players:      make(map[int32]*domain.Player),
+		lastSteer:    make(map[int32]int64),
 		role:         domain.RoleNormal,
 		myID:         generateID(),
 		myName:       name,
@@ -191,10 +192,6 @@ func (a *App) messageLoop() {
 			}
 		}
 
-		if a.role == domain.RoleMaster {
-			a.updateLastSeen(msg.Payload.GetSenderId())
-		}
-
 		needsAck := a.network.RequiresAck(msg.Payload)
 		if needsAck {
 			ack := a.protoBuilder.NewAckMsg(msg.Payload.GetMsgSeq(), a.myID, msg.Payload.GetSenderId())
@@ -232,14 +229,6 @@ func (a *App) messageLoop() {
 	}
 }
 
-func (a *App) updateLastSeen(id int32) {
-	a.stateMutex.Lock()
-	defer a.stateMutex.Unlock()
-	if p, ok := a.players[id]; ok {
-		p.LastSeen = time.Now()
-	}
-}
-
 func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
 	//log.Printf("Ping from %d", msg.GetSenderId())
 }
@@ -256,11 +245,11 @@ func (a *App) handleSteer(senderID int32, dir domain.Direction, seq int64) {
 		return
 	}
 
-	if seq <= player.LastSteerMsgSeq {
+	if seq <= a.lastSteer[player.ID] {
 		return
 	}
 
-	player.LastSteerMsgSeq = seq
+	a.lastSteer[player.ID] = seq
 
 	if snake, ok := a.game.Snakes[senderID]; ok {
 		snake.Turn(dir)
@@ -496,6 +485,7 @@ func (a *App) cleanupOldGames() {
 }
 
 func (a *App) updateGUIList() {
+	a.gamesMutex.Lock()
 	list := make([]gui.Game, 0, len(a.knownGames))
 	for _, g := range a.knownGames {
 		guiGame := gui.Game{
@@ -507,6 +497,7 @@ func (a *App) updateGUIList() {
 		}
 		list = append(list, guiGame)
 	}
+	a.gamesMutex.Unlock()
 	a.gui.UpdateGamesList(list)
 }
 
@@ -696,13 +687,6 @@ func (a *App) handleMasterExit() {
 		a.cancelGame()
 		a.cancelGame = nil
 	}
-	if a.deputyID != 0 {
-		if deputy, ok := a.players[a.deputyID]; ok {
-			log.Printf("Transferring MASTER role to %d...", a.deputyID)
-			msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, a.deputyID, domain.RoleViewer, domain.RoleMaster)
-			a.network.Send(msg, deputy.Addr)
-		}
-	}
 }
 
 func (a *App) removeInactivePlayers(timeout time.Duration) {
@@ -715,7 +699,8 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 			continue
 		}
 
-		if now.Sub(p.LastSeen) > timeout {
+		lastSeen := a.network.LastReceivedFrom(p.Addr)
+		if now.Sub(lastSeen) > timeout {
 			log.Printf("Player %d (%s) timed out. Removing.", id, p.Name)
 
 			if a.game != nil {
@@ -799,6 +784,16 @@ func (a *App) pingLoop() {
 				if now.Sub(lastSent) > pingInterval {
 					msg := a.protoBuilder.NewPingMessage(a.nextSeq(), a.myID)
 					_ = a.network.Send(msg, masterAddr)
+				}
+			}
+
+			if myRole == domain.RoleDeputy && masterAddr != nil {
+				lastSeen := a.network.LastReceivedFrom(masterAddr)
+
+				timeout := time.Duration(a.config.StateDelayMs) * time.Millisecond * 2
+
+				if !lastSeen.IsZero() && time.Since(lastSeen) > timeout {
+					log.Println("MASTER IS DEAD!")
 				}
 			}
 		}

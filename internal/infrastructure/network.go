@@ -34,10 +34,11 @@ type NetworkManager struct {
 
 	multicastAddr *net.UDPAddr
 
-	retryDelay       time.Duration
-	mutex            sync.Mutex
-	pendingMessages  map[string]*pendingMessage
-	lastSentMessages map[string]time.Time
+	retryDelay           time.Duration
+	mutex                sync.Mutex
+	pendingMessages      map[string]*pendingMessage
+	lastSentMessages     map[string]time.Time
+	lastReceivedMessages map[string]time.Time
 
 	stopCh chan struct{}
 }
@@ -68,14 +69,15 @@ func NewNetworkManager(port, stateDelayMs int) (*NetworkManager, error) {
 	}
 
 	return &NetworkManager{
-		unicastConn:      uConn,
-		multicastConn:    mConn,
-		incomingCh:       make(chan ReceivedMessage, 100),
-		multicastAddr:    groupAddr,
-		retryDelay:       retryDelay,
-		pendingMessages:  make(map[string]*pendingMessage),
-		lastSentMessages: make(map[string]time.Time),
-		stopCh:           make(chan struct{}),
+		unicastConn:          uConn,
+		multicastConn:        mConn,
+		incomingCh:           make(chan ReceivedMessage, 100),
+		multicastAddr:        groupAddr,
+		retryDelay:           retryDelay,
+		pendingMessages:      make(map[string]*pendingMessage),
+		lastSentMessages:     make(map[string]time.Time),
+		lastReceivedMessages: make(map[string]time.Time),
+		stopCh:               make(chan struct{}),
 	}, nil
 }
 
@@ -154,6 +156,15 @@ func (n *NetworkManager) LastSentTo(addr *net.UDPAddr) time.Time {
 	return n.lastSentMessages[addr.String()]
 }
 
+func (n *NetworkManager) LastReceivedFrom(addr *net.UDPAddr) time.Time {
+	if addr == nil {
+		return time.Time{}
+	}
+	n.mutex.Lock()
+	defer n.mutex.Unlock()
+	return n.lastReceivedMessages[addr.String()]
+}
+
 func (n *NetworkManager) maintenanceLoop() {
 	ticker := time.NewTicker(n.retryDelay)
 	defer ticker.Stop()
@@ -198,6 +209,7 @@ func (n *NetworkManager) listenLoop(conn *net.UDPConn, label string) {
 				continue
 			}
 
+			n.lastReceivedMessages[addr.String()] = time.Now()
 			n.incomingCh <- ReceivedMessage{
 				Payload: &msg,
 				Addr:    addr,

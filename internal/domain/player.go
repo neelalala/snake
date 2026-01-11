@@ -2,7 +2,6 @@ package domain
 
 import (
 	"net"
-	"time"
 )
 
 type NodeRole int
@@ -26,11 +25,7 @@ type Player struct {
 	Role  NodeRole
 	Type  PlayerType
 	Score int
-
-	// infrastructure fields in domain...
-	Addr            *net.UDPAddr
-	LastSeen        time.Time
-	LastSteerMsgSeq int64
+	Addr  *net.UDPAddr
 }
 
 func (p *Player) IsMaster() bool {
