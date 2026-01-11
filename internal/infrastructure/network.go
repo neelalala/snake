@@ -243,7 +243,7 @@ func (n *NetworkManager) checkPending() {
 			pMsg.lastSent = now
 			pMsg.retries++
 
-			n.lastSentMessages[n.makeKey(pMsg.Addr, pMsg.Payload.GetMsgSeq())] = now
+			n.lastSentMessages[pMsg.Addr.String()] = now
 		}
 	}
 }
