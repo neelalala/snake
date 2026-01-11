@@ -209,7 +209,9 @@ func (n *NetworkManager) listenLoop(conn *net.UDPConn, label string) {
 				continue
 			}
 
+			n.mutex.Lock()
 			n.lastReceivedMessages[addr.String()] = time.Now()
+			n.mutex.Unlock()
 			n.incomingCh <- ReceivedMessage{
 				Payload: &msg,
 				Addr:    addr,
