@@ -794,8 +794,97 @@ func (a *App) pingLoop() {
 
 				if !lastSeen.IsZero() && time.Since(lastSeen) > timeout {
 					log.Println("MASTER IS DEAD!")
+					go a.becomeMaster()
 				}
 			}
 		}
+	}
+}
+
+func (a *App) becomeMaster() {
+	a.stateMutex.Lock()
+
+	if a.role == domain.RoleMaster {
+		a.stateMutex.Unlock()
+		return
+	}
+
+	log.Println("--- PROMOTING SELF TO MASTER ---")
+
+	a.role = domain.RoleMaster
+	oldMasterAddr := a.masterAddr
+	a.masterAddr = nil
+
+	var oldMasterID int32 = 0
+	if oldMasterAddr != nil {
+		for id, p := range a.players {
+			if p.Addr != nil && p.Addr.String() == oldMasterAddr.String() {
+				oldMasterID = id
+				break
+			}
+		}
+	}
+
+	if oldMasterID != 0 {
+		log.Printf("Marking old master (ID: %d) as ZOMBIE", oldMasterID)
+		delete(a.players, oldMasterID)
+
+		if a.game != nil {
+			if snake, ok := a.game.Snakes[oldMasterID]; ok {
+				snake.State = domain.ZOMBIE
+			}
+		}
+	}
+
+	a.deputyID = 0
+	for id, p := range a.players {
+		if id != a.myID && p.Role == domain.RoleNormal {
+			a.deputyID = id
+			p.Role = domain.RoleDeputy
+			log.Printf("Appointing new Deputy locally: %d", id)
+			break
+		}
+	}
+
+	type msgToSend struct {
+		addr *net.UDPAddr
+		msg  *pb.GameMessage
+	}
+	var messages []msgToSend
+
+	for id, p := range a.players {
+		if id == a.myID {
+			continue
+		}
+		if p.Addr == nil {
+			continue
+		}
+
+		receiverRole := p.Role
+
+		if id == a.deputyID {
+			receiverRole = domain.RoleDeputy
+		}
+
+		pbMsg := a.protoBuilder.NewRoleChangeMsg(
+			a.nextSeq(),
+			a.myID,
+			id,
+			domain.RoleMaster,
+			receiverRole,
+		)
+
+		messages = append(messages, msgToSend{addr: p.Addr, msg: pbMsg})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancelGame = cancel
+
+	a.stateMutex.Unlock()
+
+	go a.runGameLoop(ctx)
+
+	for _, m := range messages {
+		a.network.Send(m.msg, m.addr)
 	}
 }
