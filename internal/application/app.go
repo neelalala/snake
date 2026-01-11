@@ -661,6 +661,7 @@ func (a *App) LeaveGame() {
 	a.role = domain.RoleNormal
 	a.masterAddr = nil
 	a.players = make(map[int32]*domain.Player)
+	a.lastSteer = make(map[int32]int64)
 	a.game = nil
 
 	a.myID = generateID()
