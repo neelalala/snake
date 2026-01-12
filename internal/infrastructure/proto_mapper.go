@@ -99,6 +99,7 @@ func (m *ProtoMapper) toDomainSnake(s *pb.GameState_Snake, w, h int32) *domain.S
 		PlayerId:      s.GetPlayerId(),
 		State:         m.toDomainSnakeState(s.GetState()),
 		HeadDirection: m.toDomainDirection(s.GetHeadDirection()),
+		NextDirection: m.toDomainDirection(s.GetHeadDirection()),
 		Points:        fullPoints,
 	}
 }
