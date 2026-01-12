@@ -224,6 +224,8 @@ func (a *App) messageLoop() {
 
 		case *pb.GameMessage_RoleChange:
 			a.handleRoleChangeMsg(msg.Payload, msg.Addr)
+		default:
+			log.Printf("Unknown message type: %v (%v)", msg.Payload.Type, msg.Payload)
 		}
 	}
 }
