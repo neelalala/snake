@@ -29,10 +29,11 @@ type Game struct {
 
 func NewGame(config GameConfig) *Game {
 	g := &Game{
-		Config: config,
-		Snakes: make(map[int32]*Snake),
-		Foods:  make([]Coord, 0, config.FoodStatic+1),
-		grid:   make([][]Cell, config.Height),
+		Config:  config,
+		Snakes:  make(map[int32]*Snake),
+		Foods:   make([]Coord, 0, config.FoodStatic+1),
+		Players: make(map[int32]*Player),
+		grid:    make([][]Cell, config.Height),
 	}
 	for y := range g.grid {
 		g.grid[y] = make([]Cell, config.Width)

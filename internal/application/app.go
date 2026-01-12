@@ -41,7 +41,6 @@ type App struct {
 
 	// Only for master
 	stateMutex sync.RWMutex
-	players    map[int32]*domain.Player
 	lastSteer  map[int32]int64 // player id -> msg seq
 	game       *domain.Game
 	cancelGame context.CancelFunc
@@ -56,7 +55,6 @@ func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManag
 		protoBuilder: infrastructure.NewProtoBuilder(),
 		protoMapper:  infrastructure.NewProtoMapper(),
 		knownGames:   make(map[string]discoveredGame),
-		players:      make(map[int32]*domain.Player),
 		lastSteer:    make(map[int32]int64),
 		role:         domain.RoleNormal,
 		myID:         generateID(),
@@ -95,7 +93,7 @@ func (a *App) bindGUIEvents() {
 			Type: domain.TypeHuman,
 		}
 
-		a.players = map[int32]*domain.Player{a.myID: me}
+		a.game.Players[me.ID] = me
 		a.lastSteer = make(map[int32]int64)
 
 		a.spawnSnake(a.myID)
@@ -243,8 +241,11 @@ func (a *App) handleSteer(msg *pb.GameMessage, addr *net.UDPAddr) {
 	dir := a.protoMapper.ToDomainDirection(msg.GetSteer().GetDirection())
 	a.stateMutex.Lock()
 	defer a.stateMutex.Unlock()
+	if a.game == nil {
+		return
+	}
 
-	player, playerExists := a.players[senderID]
+	player, playerExists := a.game.Players[senderID]
 	if !playerExists {
 		return
 	}
@@ -294,11 +295,12 @@ func (a *App) handleState(msg *pb.GameMessage, addr *net.UDPAddr) {
 	gameState := a.protoMapper.ToDomainGame(msg.GetState().State, cfg)
 
 	a.stateMutex.Lock()
-	a.players = gameState.Players
 
 	if a.game == nil {
 		a.game = domain.NewGame(cfg)
 	}
+
+	a.game.Players = gameState.Players
 	a.game.Foods = gameState.Foods
 	a.game.Snakes = make(map[int32]*domain.Snake)
 	for _, s := range gameState.Snakes {
@@ -352,10 +354,13 @@ func (a *App) handleDiscoverMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 	log.Printf("Received JOIN from %s", addr)
 	if a.role == domain.RoleMaster {
+		if a.game == nil {
+			return
+		}
 		a.stateMutex.Lock()
 
 		var existingPlayerID int32 = 0
-		for id, p := range a.players {
+		for id, p := range a.game.Players {
 			if p.Addr != nil && p.Addr.String() == addr.String() {
 				existingPlayerID = id
 				break
@@ -363,7 +368,7 @@ func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 		}
 
 		if existingPlayerID != 0 {
-			p := a.players[existingPlayerID]
+			p := a.game.Players[existingPlayerID]
 
 			if p.Role == domain.RoleViewer {
 				log.Printf("Viewer %d respawning...", existingPlayerID)
@@ -396,7 +401,7 @@ func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 			Addr:  addr,
 		}
 
-		a.players[newPlayerID] = newPlayer
+		a.game.Players[newPlayerID] = newPlayer
 		a.spawnSnake(newPlayerID)
 		a.stateMutex.Unlock()
 
@@ -422,8 +427,10 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	if senderRole == pb.NodeRole_MASTER {
 		a.stateMutex.Lock()
 		a.masterAddr = addr
-		if p, ok := a.players[senderID]; ok {
-			p.Role = domain.RoleMaster
+		if a.game != nil {
+			if p, ok := a.game.Players[senderID]; ok {
+				p.Role = domain.RoleMaster
+			}
 		}
 		a.stateMutex.Unlock()
 	}
@@ -436,8 +443,8 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 		a.masterAddr = nil
 		a.deputyID = 0
 
-		delete(a.players, senderID)
 		if a.game != nil {
+			delete(a.game.Players, senderID)
 			delete(a.game.Snakes, senderID)
 		}
 
@@ -469,13 +476,15 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	if senderRole == pb.NodeRole_VIEWER {
 		if a.role == domain.RoleMaster {
 			a.stateMutex.Lock()
-			delete(a.game.Snakes, senderID)
-			delete(a.players, senderID)
+			if a.game != nil {
+				delete(a.game.Snakes, senderID)
+				delete(a.game.Players, senderID)
 
-			log.Printf("Player %d left the game.", senderID)
+				log.Printf("Player %d left the game.", senderID)
 
-			if senderID == a.deputyID {
-				a.assignDeputy()
+				if senderID == a.deputyID {
+					a.assignDeputy()
+				}
 			}
 			a.stateMutex.Unlock()
 		}
@@ -580,7 +589,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 
 			snapshot := domain.Game{
 				Config:  a.config,
-				Players: a.players,
+				Players: a.game.Players,
 				Snakes:  snakesList,
 				Foods:   a.game.Foods,
 			}
@@ -590,7 +599,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 				a.config,
 				snakesList,
 				a.game.Foods,
-				a.players,
+				a.game.Players,
 				a.myID,
 			)
 			a.gui.UpdateGameState(renderState)
@@ -609,8 +618,11 @@ func (a *App) runGameLoop(ctx context.Context) {
 func (a *App) handlePlayerDeath(deadID int32) {
 	a.stateMutex.Lock()
 	defer a.stateMutex.Unlock()
+	if a.game == nil {
+		return
+	}
 
-	player, exists := a.players[deadID]
+	player, exists := a.game.Players[deadID]
 	if !exists {
 		return
 	}
@@ -655,8 +667,11 @@ func (a *App) getGame() domain.Game {
 	a.stateMutex.RLock()
 	defer a.stateMutex.RUnlock()
 
-	playersCopy := make(map[int32]*domain.Player, len(a.players))
-	for k, v := range a.players {
+	if a.game == nil {
+		return *domain.NewGame(a.config)
+	}
+	playersCopy := make(map[int32]*domain.Player, len(a.game.Players))
+	for k, v := range a.game.Players {
 		playersCopy[k] = v
 	}
 
@@ -680,7 +695,6 @@ func (a *App) LeaveGame() {
 
 	a.role = domain.RoleNormal
 	a.masterAddr = nil
-	a.players = make(map[int32]*domain.Player)
 	a.lastSteer = make(map[int32]int64)
 	a.game = nil
 
@@ -690,13 +704,16 @@ func (a *App) LeaveGame() {
 }
 
 func (a *App) assignDeputy() {
-	if p, ok := a.players[a.deputyID]; ok && p.Role == domain.RoleDeputy {
+	if a.game == nil {
+		return
+	}
+	if p, ok := a.game.Players[a.deputyID]; ok && p.Role == domain.RoleDeputy {
 		return
 	}
 
 	a.deputyID = 0
 
-	for pid, p := range a.players {
+	for pid, p := range a.game.Players {
 		if pid != a.myID && p.Role == domain.RoleNormal {
 			a.deputyID = pid
 			msg := a.protoBuilder.NewRoleChangeMsg(a.nextSeq(), a.myID, a.deputyID, domain.RoleMaster, domain.RoleDeputy)
@@ -711,7 +728,7 @@ func (a *App) assignDeputy() {
 
 func (a *App) handleMasterExit() {
 	if a.deputyID != 0 {
-		deputy, ok := a.players[a.deputyID]
+		deputy, ok := a.game.Players[a.deputyID]
 		if ok && deputy.Addr != nil {
 			log.Printf("Transferring Master role to Deputy %d (%s)", deputy.ID, deputy.Name)
 
@@ -738,7 +755,7 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 	defer a.stateMutex.Unlock()
 
 	now := time.Now()
-	for id, p := range a.players {
+	for id, p := range a.game.Players {
 		if id == a.myID {
 			continue
 		}
@@ -753,7 +770,7 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 				}
 			}
 
-			delete(a.players, id)
+			delete(a.game.Players, id)
 
 			if id == a.deputyID {
 				a.deputyID = 0
@@ -761,7 +778,7 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 		}
 	}
 
-	if a.deputyID == 0 && len(a.players) > 1 {
+	if a.deputyID == 0 && len(a.game.Players) > 1 {
 		a.assignDeputy()
 	}
 }
@@ -770,7 +787,7 @@ func (a *App) broadcastState(msg *pb.GameMessage) {
 	a.stateMutex.RLock()
 	defer a.stateMutex.RUnlock()
 
-	for pID, p := range a.players {
+	for pID, p := range a.game.Players {
 		if pID == a.myID {
 			continue
 		}
@@ -796,11 +813,16 @@ func (a *App) pingLoop() {
 		select {
 		case <-ticker.C:
 			a.stateMutex.RLock()
+			if a.game == nil {
+				a.stateMutex.RUnlock()
+				continue
+			}
+
 			myRole := a.role
 			masterAddr := a.masterAddr
 
-			playersToCheck := make([]*domain.Player, 0, len(a.players))
-			for _, p := range a.players {
+			playersToCheck := make([]*domain.Player, 0, len(a.game.Players))
+			for _, p := range a.game.Players {
 				playersToCheck = append(playersToCheck, p)
 			}
 			a.stateMutex.RUnlock()
@@ -861,7 +883,7 @@ func (a *App) becomeMaster() {
 
 	var oldMasterID int32 = 0
 	if oldMasterAddr != nil {
-		for id, p := range a.players {
+		for id, p := range a.game.Players {
 			if p.Addr != nil && p.Addr.String() == oldMasterAddr.String() {
 				oldMasterID = id
 				break
@@ -871,7 +893,7 @@ func (a *App) becomeMaster() {
 
 	if oldMasterID != 0 {
 		log.Printf("Marking old master (ID: %d) as ZOMBIE", oldMasterID)
-		delete(a.players, oldMasterID)
+		delete(a.game.Players, oldMasterID)
 
 		if a.game != nil {
 			if snake, ok := a.game.Snakes[oldMasterID]; ok {
@@ -881,7 +903,7 @@ func (a *App) becomeMaster() {
 	}
 
 	a.deputyID = 0
-	for id, p := range a.players {
+	for id, p := range a.game.Players {
 		if id != a.myID && p.Role == domain.RoleNormal {
 			a.deputyID = id
 			p.Role = domain.RoleDeputy
@@ -896,7 +918,7 @@ func (a *App) becomeMaster() {
 	}
 	var messages []msgToSend
 
-	for id, p := range a.players {
+	for id, p := range a.game.Players {
 		if id == a.myID {
 			continue
 		}
