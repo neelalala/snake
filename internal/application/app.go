@@ -777,8 +777,14 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 			}
 		}
 	}
+	players := 0
+	for _, p := range a.game.Players {
+		if p.Role != domain.RoleViewer {
+			players++
+		}
+	}
 
-	if a.deputyID == 0 && len(a.game.Players) > 1 {
+	if a.deputyID == 0 && players > 1 {
 		a.assignDeputy()
 	}
 }
