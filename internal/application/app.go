@@ -280,7 +280,13 @@ func (a *App) handleAck(msg *pb.GameMessage, addr *net.UDPAddr) {
 }
 
 func (a *App) handleState(msg *pb.GameMessage, addr *net.UDPAddr) {
+	newOrder := msg.GetState().GetState().GetStateOrder()
+
 	a.stateMutex.RLock()
+	if a.game != nil && newOrder < a.game.StateOrder {
+		a.stateMutex.RUnlock()
+		return
+	}
 	cfg := a.config
 	myID := a.myID
 	a.stateMutex.RUnlock()
