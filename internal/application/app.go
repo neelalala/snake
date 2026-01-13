@@ -39,10 +39,11 @@ type App struct {
 	gamesMutex sync.Mutex
 	knownGames map[string]discoveredGame
 
-	// Only for master
 	stateMutex sync.RWMutex
-	lastSteer  map[int32]int64 // player id -> msg seq
 	game       *domain.Game
+
+	// Only for master
+	lastSteer  map[int32]int64 // player id -> msg seq
 	cancelGame context.CancelFunc
 	deputyID   int32
 }
