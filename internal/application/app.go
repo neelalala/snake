@@ -333,6 +333,7 @@ func (a *App) handleAnnouncement(msg *pb.GameMessage, addr *net.UDPAddr) {
 
 	game := domainGames[0]
 	key := addr.String()
+	log.Printf("Received Announcement Message: %dx%d, time=%d", game.Config.Width, game.Config.Height, game.Config.StateDelayMs)
 
 	a.gamesMutex.Lock()
 
@@ -590,10 +591,11 @@ func (a *App) runGameLoop(ctx context.Context) {
 			}
 
 			snapshot := domain.Game{
-				Config:  a.config,
-				Players: a.game.Players,
-				Snakes:  snakesList,
-				Foods:   a.game.Foods,
+				Config:     a.config,
+				Players:    a.game.Players,
+				Snakes:     snakesList,
+				Foods:      a.game.Foods,
+				StateOrder: a.game.StateOrder,
 			}
 			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, snapshot)
 
