@@ -255,3 +255,52 @@ func (g *Game) SetCell(c Coord, cell Cell) {
 	}
 	g.grid[c.Y][c.X] = cell
 }
+
+func (g *Game) DeepCopy() *Game {
+	snakes := make(map[int32]*Snake)
+	for id, s := range g.Snakes {
+		points := make([]Coord, 0, len(s.Points))
+		copy(points, s.Points)
+
+		snakes[id] = &Snake{
+			State:         s.State,
+			PlayerId:      s.PlayerId,
+			Points:        points,
+			HeadDirection: s.HeadDirection,
+			NextDirection: s.NextDirection,
+		}
+	}
+
+	foods := make([]Coord, 0, len(g.Foods))
+	copy(foods, g.Foods)
+
+	players := make(map[int32]*Player)
+	for id, p := range g.Players {
+		player := &Player{
+			Name:  p.Name,
+			ID:    p.ID,
+			Role:  p.Role,
+			Type:  p.Type,
+			Score: p.Score,
+			Addr:  p.Addr,
+		}
+
+		players[id] = player
+	}
+
+	grid := make([][]Cell, g.Config.Height)
+	for y := range g.grid {
+		grid[y] = make([]Cell, g.Config.Width)
+	}
+
+	return &Game{
+		Config:     g.Config,
+		Name:       g.Name,
+		CanJoin:    g.CanJoin,
+		StateOrder: g.StateOrder,
+		Snakes:     snakes,
+		Foods:      foods,
+		Players:    players,
+		grid:       grid,
+	}
+}
