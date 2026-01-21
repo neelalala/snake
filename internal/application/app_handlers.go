@@ -50,7 +50,10 @@ func (a *App) handleState(msg *pb.GameMessage, addr *net.UDPAddr) {
 	myID := a.myID
 	gameState := a.protoMapper.ToDomainGame(msg.GetState().GetState(), cfg)
 
-	a.engine.SetGameState(gameState)
+	ok := a.engine.SetGameState(gameState)
+	if !ok {
+		return
+	}
 
 	renderState := gui.DomainToGUIState(
 		gameState.Config,

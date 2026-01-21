@@ -21,15 +21,16 @@ func (e *Engine) StartNewGame(name string, cfg domain.GameConfig) {
 	e.game = domain.NewGame(name, cfg)
 }
 
-func (e *Engine) SetGameState(newState *domain.Game) {
+func (e *Engine) SetGameState(newState *domain.Game) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	if e.game != nil && newState.StateOrder < e.game.StateOrder {
-		return
+		return false
 	}
 	newState.RebuildGrid()
 	e.game = newState
+	return true
 }
 
 func (e *Engine) GetStateSnapshot() *domain.Game {
