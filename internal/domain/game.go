@@ -27,9 +27,11 @@ type Game struct {
 	grid [][]Cell
 }
 
-func NewGame(config GameConfig) *Game {
+func NewGame(name string, config GameConfig) *Game {
 	g := &Game{
+		Name:       name,
 		Config:     config,
+		CanJoin:    true,
 		Snakes:     make(map[int32]*Snake),
 		Foods:      make([]Coord, 0, config.FoodStatic+1),
 		StateOrder: 0,
@@ -259,7 +261,7 @@ func (g *Game) SetCell(c Coord, cell Cell) {
 func (g *Game) DeepCopy() *Game {
 	snakes := make(map[int32]*Snake)
 	for id, s := range g.Snakes {
-		points := make([]Coord, 0, len(s.Points))
+		points := make([]Coord, len(s.Points))
 		copy(points, s.Points)
 
 		snakes[id] = &Snake{
@@ -271,7 +273,7 @@ func (g *Game) DeepCopy() *Game {
 		}
 	}
 
-	foods := make([]Coord, 0, len(g.Foods))
+	foods := make([]Coord, len(g.Foods))
 	copy(foods, g.Foods)
 
 	players := make(map[int32]*Player)
