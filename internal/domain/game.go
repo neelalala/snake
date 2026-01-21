@@ -224,7 +224,27 @@ func (g *Game) SpawnFood() {
 	}
 }
 
+func (g *Game) EnsureGrid() {
+	if len(g.grid) == int(g.Config.Height) && len(g.grid[0]) == int(g.Config.Width) {
+		return
+	}
+
+	g.grid = make([][]Cell, g.Config.Height)
+	for y := range g.grid {
+		g.grid[y] = make([]Cell, g.Config.Width)
+	}
+
+	g.RebuildGrid()
+}
+
 func (g *Game) RebuildGrid() {
+	if len(g.grid) != int(g.Config.Height) {
+		g.grid = make([][]Cell, g.Config.Height)
+		for y := range g.grid {
+			g.grid[y] = make([]Cell, g.Config.Width)
+		}
+	}
+
 	for y := range g.grid {
 		for x := range g.grid[y] {
 			g.grid[y][x] = Cell{Type: CellEmpty}

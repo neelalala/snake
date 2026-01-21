@@ -28,6 +28,7 @@ func (e *Engine) SetGameState(newState *domain.Game) {
 	if e.game != nil && newState.StateOrder < e.game.StateOrder {
 		return
 	}
+	newState.RebuildGrid()
 	e.game = newState
 }
 
