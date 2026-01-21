@@ -154,7 +154,7 @@ func (g *Game) Update() (deadIDs []int32) {
 		}
 
 		delete(g.Snakes, id)
-		deadIDs = append(deadIDs, id) // TODO player role to viewer?
+		deadIDs = append(deadIDs, id)
 	}
 
 	g.SpawnFood()
