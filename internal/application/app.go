@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,7 +20,7 @@ type App struct {
 	protoBuilder *infrastructure.ProtoBuilder
 	protoMapper  *infrastructure.ProtoMapper
 
-	seq        int64
+	seq        atomic.Int64
 	myID       int32
 	myName     string
 	role       domain.NodeRole // TODO my role is already in engine.players[myID].Role, mb should delete this field
@@ -129,8 +130,7 @@ func (a *App) sendAnnouncement(to *net.UDPAddr) {
 }
 
 func (a *App) nextSeq() int64 {
-	a.seq++
-	return a.seq
+	return a.seq.Add(1)
 }
 
 func generateID() int32 {
