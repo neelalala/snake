@@ -19,7 +19,7 @@ func (a *App) discoveryLoop() {
 	defer ticker.Stop()
 
 	for range ticker.C {
-		if a.role == domain.RoleMaster {
+		if a.myRole == domain.RoleMaster {
 			a.sendAnnouncementMulticast()
 		}
 		msg := a.protoBuilder.NewDiscoveryMsg(a.nextSeq(), a.myID)

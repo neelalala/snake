@@ -5,6 +5,15 @@ import (
 	"sort"
 )
 
+type GameSettings struct {
+	PlayerName string
+	GameName   string
+	Width      int
+	Height     int
+	Food       int
+	DelayMs    int
+}
+
 type Game struct {
 	Key     string
 	Name    string
@@ -20,7 +29,7 @@ type Config struct {
 }
 
 type Events struct {
-	OnNewGame   func()
+	OnNewGame   func(config domain.GameConfig, playerName, gameName string)
 	OnExit      func()
 	OnJoinGame  func(gameKey string)
 	OnChangeDir func(d domain.Direction)
@@ -105,5 +114,14 @@ func DomainToGUIState(
 		Snakes:  guiSnakes,
 		Food:    guiFood,
 		Players: guiPlayers,
+	}
+}
+
+func settingsToDomainConfig(settings GameSettings) domain.GameConfig {
+	return domain.GameConfig{
+		Width:        int32(settings.Width),
+		Height:       int32(settings.Height),
+		FoodStatic:   int32(settings.Food),
+		StateDelayMs: int32(settings.DelayMs),
 	}
 }

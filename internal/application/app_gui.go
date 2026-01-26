@@ -10,16 +10,22 @@ import (
 )
 
 func (a *App) bindGUIEvents() {
-	a.gui.SetOnNewGame(func() {
+	a.gui.SetOnNewGame(func(config domain.GameConfig, playerName, gameName string) {
 		a.LeaveGame()
 		log.Println("Starting new game")
+
+		a.currentConfig = config
+
+		a.myName = playerName
+		a.myConfig = a.currentConfig
+		a.myGameName = gameName
+		a.myRole = domain.RoleMaster
+		a.masterAddr = nil
 
 		ctx, cancel := context.WithCancel(context.Background())
 		a.cancelGame = cancel
 
-		a.role = domain.RoleMaster
-		a.masterAddr = nil
-		a.engine.StartNewGame("{placeholder}", a.config)
+		a.engine.StartNewGame(a.myGameName, a.currentConfig)
 
 		me := &domain.Player{
 			Name: a.myName,
@@ -40,6 +46,8 @@ func (a *App) bindGUIEvents() {
 		a.gui.UpdateGamesList(nil)
 		a.gamesMutex.Unlock()
 
+		a.gui.ShowGameView()
+
 		go a.runGameLoop(ctx)
 	})
 
@@ -54,7 +62,7 @@ func (a *App) bindGUIEvents() {
 			return
 		}
 
-		a.config = discGame.game.Config
+		a.currentConfig = discGame.game.Config
 
 		addr, err := net.ResolveUDPAddr("udp", gameKey)
 		if err != nil {
@@ -71,10 +79,12 @@ func (a *App) bindGUIEvents() {
 			domain.RoleNormal,
 		)
 		a.network.Send(msg, addr)
+
+		a.gui.ShowGameView()
 	})
 
 	a.gui.SetOnChangeDir(func(d domain.Direction) {
-		if a.role == domain.RoleMaster {
+		if a.myRole == domain.RoleMaster {
 			a.engine.Steer(a.myID, d)
 			return
 		}
@@ -87,15 +97,16 @@ func (a *App) bindGUIEvents() {
 
 	a.gui.SetOnExit(func() {
 		a.LeaveGame()
+		a.gui.ShowMenuView()
 	})
 }
 
 func (a *App) LeaveGame() {
-	if a.role == domain.RoleMaster {
+	if a.myRole == domain.RoleMaster {
 		a.handleMasterExit()
 	}
 
-	a.role = domain.RoleNormal
+	a.myRole = domain.RoleNormal
 	a.masterAddr = nil
 	a.lastSteer = make(map[int32]int64)
 	a.engine.Stop()

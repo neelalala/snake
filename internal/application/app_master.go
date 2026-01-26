@@ -12,7 +12,7 @@ import (
 func (a *App) runGameLoop(ctx context.Context) {
 	log.Println("Game loop started")
 
-	delay := time.Duration(a.config.StateDelayMs) * time.Millisecond
+	delay := time.Duration(a.currentConfig.StateDelayMs) * time.Millisecond
 	if delay == 0 {
 		delay = 100 * time.Millisecond
 	}
@@ -29,7 +29,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 			return
 
 		case <-ticker.C:
-			if a.role != domain.RoleMaster {
+			if a.myRole != domain.RoleMaster {
 				return
 			}
 
@@ -41,7 +41,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 			stateMsg := a.protoBuilder.NewStateMsg(a.nextSeq(), a.myID, *snapshot)
 
 			renderState := gui.DomainToGUIState(
-				a.config,
+				a.currentConfig,
 				snapshot.Snakes,
 				snapshot.Foods,
 				snapshot.Players,
@@ -122,7 +122,7 @@ func (a *App) handleMasterExit() {
 	if a.deputyID != 0 {
 		deputy, ok := a.engine.GetPlayer(a.deputyID)
 		if ok && deputy.Addr != nil {
-			log.Printf("Giving Master role to Deputy %d", deputy.ID)
+			log.Printf("Giving Master myRole to Deputy %d", deputy.ID)
 
 			msg := a.protoBuilder.NewRoleChangeMsg(
 				a.nextSeq(),
@@ -183,13 +183,13 @@ func (a *App) broadcastState(msg *pb.GameMessage) {
 }
 
 func (a *App) becomeMaster() {
-	if a.role == domain.RoleMaster {
+	if a.myRole == domain.RoleMaster {
 		return
 	}
 
 	log.Println("Becoming Master")
 
-	a.role = domain.RoleMaster
+	a.myRole = domain.RoleMaster
 	oldMasterAddr := ""
 	if a.masterAddr != nil {
 		oldMasterAddr = a.masterAddr.String()

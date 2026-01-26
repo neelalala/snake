@@ -33,7 +33,7 @@ func main() {
 		log.Fatalf("Failed to start network: %v", err)
 	}
 
-	gameGUI := gui.NewGameWindow()
+	gameGUI := gui.NewGameWindow(*name, cfg)
 
 	app := application.NewApp(*name, cfg, netManager, gameGUI)
 

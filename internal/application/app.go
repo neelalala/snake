@@ -14,16 +14,18 @@ import (
 )
 
 type App struct {
-	config       domain.GameConfig
-	network      *infrastructure.NetworkManager
-	gui          *gui.GameWindow
-	protoBuilder *infrastructure.ProtoBuilder
-	protoMapper  *infrastructure.ProtoMapper
+	currentConfig domain.GameConfig
+	network       *infrastructure.NetworkManager
+	gui           *gui.GameWindow
+	protoBuilder  *infrastructure.ProtoBuilder
+	protoMapper   *infrastructure.ProtoMapper
 
 	seq        atomic.Int64
 	myID       int32
 	myName     string
-	role       domain.NodeRole
+	myConfig   domain.GameConfig
+	myGameName string
+	myRole     domain.NodeRole
 	masterAddr *net.UDPAddr
 
 	engine *Engine
@@ -39,17 +41,19 @@ type App struct {
 
 func NewApp(name string, cfg domain.GameConfig, net *infrastructure.NetworkManager, ui *gui.GameWindow) *App {
 	return &App{
-		config:       cfg,
-		network:      net,
-		gui:          ui,
-		protoBuilder: infrastructure.NewProtoBuilder(),
-		protoMapper:  infrastructure.NewProtoMapper(),
-		myID:         generateID(),
-		myName:       name,
-		role:         domain.RoleNormal,
-		engine:       NewEngine(),
-		knownGames:   make(map[string]discoveredGame),
-		lastSteer:    make(map[int32]int64),
+		currentConfig: cfg,
+		network:       net,
+		gui:           ui,
+		protoBuilder:  infrastructure.NewProtoBuilder(),
+		protoMapper:   infrastructure.NewProtoMapper(),
+		myID:          generateID(),
+		myName:        name,
+		myConfig:      cfg,
+		myGameName:    name + "'s game",
+		myRole:        domain.RoleNormal,
+		engine:        NewEngine(),
+		knownGames:    make(map[string]discoveredGame),
+		lastSteer:     make(map[int32]int64),
 	}
 }
 
@@ -138,7 +142,7 @@ func generateID() int32 {
 }
 
 func (a *App) pingLoop() {
-	delayMs := a.config.StateDelayMs / 10
+	delayMs := a.currentConfig.StateDelayMs / 10
 	if delayMs < 10 {
 		delayMs = 10
 	}
@@ -152,7 +156,7 @@ func (a *App) pingLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			myRole := a.role
+			myRole := a.myRole
 			masterAddr := a.masterAddr
 
 			playersToCheck := a.engine.GetPlayers()
@@ -186,7 +190,7 @@ func (a *App) pingLoop() {
 			if myRole == domain.RoleDeputy && masterAddr != nil {
 				lastSeen := a.network.LastReceivedFrom(masterAddr)
 
-				timeout := time.Duration(a.config.StateDelayMs) * time.Millisecond * 2
+				timeout := time.Duration(a.currentConfig.StateDelayMs) * time.Millisecond * 2
 
 				if !lastSeen.IsZero() && time.Since(lastSeen) > timeout {
 					go a.becomeMaster()

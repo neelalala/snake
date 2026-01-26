@@ -15,7 +15,7 @@ func (a *App) handlePing(msg *pb.GameMessage, addr *net.UDPAddr) {
 }
 
 func (a *App) handleSteer(msg *pb.GameMessage, addr *net.UDPAddr) {
-	if a.role != domain.RoleMaster {
+	if a.myRole != domain.RoleMaster {
 		return
 	}
 	senderID := msg.GetSenderId()
@@ -39,14 +39,14 @@ func (a *App) handleAck(msg *pb.GameMessage, addr *net.UDPAddr) {
 
 		a.masterAddr = addr
 
-		if a.role == domain.RoleViewer {
-			a.role = domain.RoleNormal
+		if a.myRole == domain.RoleViewer {
+			a.myRole = domain.RoleNormal
 		}
 	}
 }
 
 func (a *App) handleState(msg *pb.GameMessage, addr *net.UDPAddr) {
-	cfg := a.config
+	cfg := a.currentConfig
 	myID := a.myID
 	gameState := a.protoMapper.ToDomainGame(msg.GetState().GetState(), cfg)
 
@@ -88,14 +88,14 @@ func (a *App) handleAnnouncement(msg *pb.GameMessage, addr *net.UDPAddr) {
 }
 
 func (a *App) handleDiscoverMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
-	if a.role == domain.RoleMaster {
+	if a.myRole == domain.RoleMaster {
 		a.sendAnnouncement(addr)
 	}
 }
 
 func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 	log.Printf("%s joining", addr)
-	if a.role == domain.RoleMaster {
+	if a.myRole == domain.RoleMaster {
 
 		var existingPlayerID int32 = 0
 		players := a.engine.GetPlayers()
@@ -170,9 +170,9 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	}
 
 	if receiverRole == pb.NodeRole_MASTER {
-		log.Println("Changing role to master")
+		log.Println("Changing myRole to master")
 
-		a.role = domain.RoleMaster
+		a.myRole = domain.RoleMaster
 		a.masterAddr = nil
 		a.deputyID = 0
 
@@ -187,19 +187,19 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	}
 
 	if receiverRole == pb.NodeRole_DEPUTY {
-		log.Println("Changing role to deputy")
-		a.role = domain.RoleDeputy
+		log.Println("Changing myRole to deputy")
+		a.myRole = domain.RoleDeputy
 		return
 	}
 
 	if receiverRole == pb.NodeRole_VIEWER {
-		log.Println("Changing role to viewer")
-		a.role = domain.RoleViewer
+		log.Println("Changing myRole to viewer")
+		a.myRole = domain.RoleViewer
 		return
 	}
 
 	if senderRole == pb.NodeRole_VIEWER {
-		if a.role == domain.RoleMaster {
+		if a.myRole == domain.RoleMaster {
 			log.Printf("Player %d left the game", senderID)
 			a.engine.RemovePlayer(senderID)
 			if senderID == a.deputyID {
