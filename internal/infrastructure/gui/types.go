@@ -31,7 +31,7 @@ type Config struct {
 type Events struct {
 	OnNewGame   func(config domain.GameConfig, playerName, gameName string)
 	OnExit      func()
-	OnJoinGame  func(gameKey string)
+	OnJoinGame  func(gameKey, myName string)
 	OnChangeDir func(d domain.Direction)
 }
 

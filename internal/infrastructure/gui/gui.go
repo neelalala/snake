@@ -89,7 +89,7 @@ func (gw *GameWindow) SetOnExit(f func()) {
 	gw.events.OnExit = f
 }
 
-func (gw *GameWindow) SetOnJoinGame(f func(gameKey string)) {
+func (gw *GameWindow) SetOnJoinGame(f func(gameKey, myName string)) {
 	gw.events.OnJoinGame = f
 }
 

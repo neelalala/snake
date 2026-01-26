@@ -51,11 +51,13 @@ func (a *App) bindGUIEvents() {
 		go a.runGameLoop(ctx)
 	})
 
-	a.gui.SetOnJoinGame(func(gameKey string) {
+	a.gui.SetOnJoinGame(func(gameKey, myName string) {
 		a.LeaveGame()
 		a.gamesMutex.Lock()
 		discGame, ok := a.knownGames[gameKey]
 		a.gamesMutex.Unlock()
+
+		a.myName = myName
 
 		if !ok {
 			log.Printf("Game %s not found locally", gameKey)

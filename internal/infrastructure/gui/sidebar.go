@@ -143,8 +143,13 @@ func (gw *GameWindow) createServerListSection() fyne.CanvasObject {
 
 func (gw *GameWindow) addGameRow(game Game) {
 	joinBtn := widget.NewButton("➜", func() {
+		pName := gw.nameEntry.Text
+		if pName == "" {
+			pName = "Unnamed"
+		}
+
 		if gw.events.OnJoinGame != nil {
-			gw.events.OnJoinGame(game.Key)
+			gw.events.OnJoinGame(game.Key, pName)
 		}
 	})
 	if !game.CanJoin {
