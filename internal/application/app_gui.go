@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/neelalala/snake/internal/domain"
-	"github.com/neelalala/snake/internal/infrastructure/ui/gui"
+	"github.com/neelalala/snake/internal/infrastructure/gui"
 	"log"
 	"net"
 )

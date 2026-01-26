@@ -6,7 +6,7 @@ import (
 	"github.com/neelalala/snake/internal/application"
 	"github.com/neelalala/snake/internal/domain"
 	"github.com/neelalala/snake/internal/infrastructure"
-	"github.com/neelalala/snake/internal/infrastructure/ui/gui"
+	"github.com/neelalala/snake/internal/infrastructure/gui"
 	"log"
 )
 

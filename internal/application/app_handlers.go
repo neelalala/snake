@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 	"github.com/neelalala/snake/internal/domain"
-	"github.com/neelalala/snake/internal/infrastructure/ui/gui"
+	"github.com/neelalala/snake/internal/infrastructure/gui"
 	pb "github.com/neelalala/snake/pkg/proto"
 	"log"
 	"net"
