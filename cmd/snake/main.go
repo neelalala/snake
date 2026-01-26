@@ -10,6 +10,8 @@ import (
 	"log"
 )
 
+// TODO pinging loop should stop when leaving game, that also will update ping interval when config been changed
+// TODO been able to join as viewer
 func main() {
 	port := flag.Int("port", 8888, "UDP port to listen on")
 	name := flag.String("name", "", "Name of the snake")
