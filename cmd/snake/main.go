@@ -11,7 +11,7 @@ import (
 )
 
 func main() {
-	port := flag.Int("port", 8080, "UDP port to listen on")
+	port := flag.Int("port", 8888, "UDP port to listen on")
 	name := flag.String("name", "", "Name of the snake")
 	flag.Parse()
 
