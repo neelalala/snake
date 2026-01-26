@@ -169,7 +169,7 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 		}
 	}
 
-	if receiverRole == pb.NodeRole_MASTER {
+	if receiverRole == pb.NodeRole_MASTER && a.myRole != domain.RoleMaster {
 		log.Println("Changing myRole to master")
 
 		a.myRole = domain.RoleMaster

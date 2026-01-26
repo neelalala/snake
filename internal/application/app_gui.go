@@ -106,6 +106,16 @@ func (a *App) bindGUIEvents() {
 func (a *App) LeaveGame() {
 	if a.myRole == domain.RoleMaster {
 		a.handleMasterExit()
+	} else {
+		msg := a.protoBuilder.NewRoleChangeMsg(
+			a.nextSeq(),
+			a.myID,
+			a.deputyID,
+			domain.RoleViewer,
+			domain.RoleMaster,
+		)
+
+		a.network.Send(msg, a.masterAddr)
 	}
 
 	a.myRole = domain.RoleNormal
