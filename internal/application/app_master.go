@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) runGameLoop(ctx context.Context) {
-	log.Println("--- GAME LOOP STARTED ---")
+	log.Println("Game loop started")
 
 	delay := time.Duration(a.config.StateDelayMs) * time.Millisecond
 	if delay == 0 {
@@ -25,7 +25,7 @@ func (a *App) runGameLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			log.Println("GAME LOOP STOPPED")
+			log.Println("Game loop stopped")
 			return
 
 		case <-ticker.C:
@@ -64,14 +64,13 @@ func (a *App) handlePlayerDeath(deadID int32) {
 		return
 	}
 
-	log.Printf("Player %d died, becoming VIEWER", deadID)
+	log.Printf("Player %d died", deadID)
 
 	player.Role = domain.RoleViewer
 	player.Score = 0
 	a.engine.AddOrUpdatePlayer(player)
 
 	if deadID == a.deputyID {
-		log.Printf("Deputy %d died. Resetting deputy.", deadID)
 		a.deputyID = 0
 	}
 
@@ -116,24 +115,24 @@ func (a *App) assignDeputy() {
 			return
 		}
 	}
-	log.Println("No suitable candidate for Deputy found.")
+	log.Println("No suitable candidate for Deputy found")
 }
 
 func (a *App) handleMasterExit() {
 	if a.deputyID != 0 {
 		deputy, ok := a.engine.GetPlayer(a.deputyID)
 		if ok && deputy.Addr != nil {
-			log.Printf("Transferring Master role to Deputy %d (%s)", deputy.ID, deputy.Name)
+			log.Printf("Giving Master role to Deputy %d", deputy.ID)
 
 			msg := a.protoBuilder.NewRoleChangeMsg(
 				a.nextSeq(),
 				a.myID,
 				a.deputyID,
-				domain.RoleMaster, // TODO RoleViewer?
+				domain.RoleMaster,
 				domain.RoleMaster,
 			)
 
-			_ = a.network.Send(msg, deputy.Addr)
+			a.network.Send(msg, deputy.Addr)
 		}
 	}
 
@@ -154,14 +153,14 @@ func (a *App) removeInactivePlayers(timeout time.Duration) {
 
 		lastSeen := a.network.LastReceivedFrom(p.Addr)
 		if now.Sub(lastSeen) > timeout {
-			log.Printf("Player %d (%s) timed out. Removing.", id, p.Name)
+			log.Printf("Removing player %d (%s): time out", id, p.Name)
 
 			a.engine.RemovePlayer(id)
 
 			if id == a.deputyID {
 				a.deputyID = 0
 			}
-		} else {
+		} else if p.Role != domain.RoleViewer {
 			count++
 		}
 	}
@@ -188,7 +187,7 @@ func (a *App) becomeMaster() {
 		return
 	}
 
-	log.Println("--- PROMOTING SELF TO MASTER ---")
+	log.Println("Becoming Master")
 
 	a.role = domain.RoleMaster
 	oldMasterAddr := ""
@@ -208,7 +207,6 @@ func (a *App) becomeMaster() {
 	}
 
 	if oldMasterID != 0 {
-		log.Printf("Marking old master (ID: %d) as ZOMBIE", oldMasterID)
 		a.engine.RemovePlayer(oldMasterID)
 	}
 

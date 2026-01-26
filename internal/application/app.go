@@ -23,7 +23,7 @@ type App struct {
 	seq        atomic.Int64
 	myID       int32
 	myName     string
-	role       domain.NodeRole // TODO my role is already in engine.players[myID].Role, mb should delete this field
+	role       domain.NodeRole
 	masterAddr *net.UDPAddr
 
 	engine *Engine
@@ -112,7 +112,7 @@ func (a *App) messageLoop() {
 		case *pb.GameMessage_RoleChange:
 			a.handleRoleChangeMsg(msg.Payload, msg.Addr)
 		default:
-			log.Printf("Unknown message type: %v (%v)", msg.Payload.Type, msg.Payload)
+			log.Printf("Received unknown message type: %v, payload: %v, from %s", msg.Payload.Type, msg.Payload, msg.Addr)
 		}
 	}
 }
@@ -189,7 +189,6 @@ func (a *App) pingLoop() {
 				timeout := time.Duration(a.config.StateDelayMs) * time.Millisecond * 2
 
 				if !lastSeen.IsZero() && time.Since(lastSeen) > timeout {
-					log.Println("MASTER IS DEAD!")
 					go a.becomeMaster()
 				}
 			}

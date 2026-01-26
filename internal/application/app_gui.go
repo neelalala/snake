@@ -11,8 +11,8 @@ import (
 
 func (a *App) bindGUIEvents() {
 	a.gui.SetOnNewGame(func() {
-		log.Println("Starting new game as MASTER...")
 		a.LeaveGame()
+		log.Println("Starting new game")
 
 		ctx, cancel := context.WithCancel(context.Background())
 		a.cancelGame = cancel
@@ -62,7 +62,7 @@ func (a *App) bindGUIEvents() {
 			return
 		}
 
-		log.Printf("Joining game %s (%s)...", discGame.game.Name, gameKey)
+		log.Printf("Joining game %s (%s)", discGame.game.Name, gameKey)
 
 		msg := a.protoBuilder.NewJoinMsg(
 			a.nextSeq(),
@@ -102,7 +102,7 @@ func (a *App) LeaveGame() {
 
 	a.myID = generateID()
 
-	log.Println("Left previous game, state reset.")
+	log.Println("Left previous game")
 }
 
 func (a *App) updateGUIList() {
@@ -110,11 +110,11 @@ func (a *App) updateGUIList() {
 	list := make([]gui.Game, 0, len(a.knownGames))
 	for _, g := range a.knownGames {
 		guiGame := gui.Game{
-			Key:        g.ip.String(),
-			MasterName: g.game.Name,
-			Players:    len(g.game.Players),
-			Size:       fmt.Sprintf("%dx%d", g.game.Config.Width, g.game.Config.Height),
-			CanJoin:    g.game.CanJoin,
+			Key:     g.ip.String(),
+			Name:    g.game.Name,
+			Players: len(g.game.Players),
+			Size:    fmt.Sprintf("%dx%d", g.game.Config.Width, g.game.Config.Height),
+			CanJoin: g.game.CanJoin,
 		}
 		list = append(list, guiGame)
 	}

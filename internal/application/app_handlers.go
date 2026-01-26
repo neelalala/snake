@@ -73,7 +73,6 @@ func (a *App) handleAnnouncement(msg *pb.GameMessage, addr *net.UDPAddr) {
 
 	game := domainGames[0]
 	key := addr.String()
-	log.Printf("Received Announcement Message: %dx%d, time=%d", game.Config.Width, game.Config.Height, game.Config.StateDelayMs)
 
 	a.gamesMutex.Lock()
 
@@ -95,7 +94,7 @@ func (a *App) handleDiscoverMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 }
 
 func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
-	log.Printf("Received JOIN from %s", addr)
+	log.Printf("%s joining", addr)
 	if a.role == domain.RoleMaster {
 
 		var existingPlayerID int32 = 0
@@ -111,7 +110,7 @@ func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 			p := players[existingPlayerID]
 
 			if p.Role == domain.RoleViewer {
-				log.Printf("Viewer %d respawning...", existingPlayerID)
+				log.Printf("Viewer %d respawning", existingPlayerID)
 
 				p.Role = domain.RoleNormal
 				p.Score = 0
@@ -142,7 +141,7 @@ func (a *App) handleJoin(msg *pb.GameMessage, addr *net.UDPAddr) {
 		a.engine.AddOrUpdatePlayer(newPlayer)
 		a.engine.SpawnSnake(newPlayerID)
 
-		log.Printf("Added new player: %s (ID: %d)", newPlayer.Name, newPlayer.ID)
+		log.Printf("Added new player: %d (%s)", newPlayer.ID, newPlayer.Name)
 
 		a.assignDeputy()
 
@@ -171,7 +170,7 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	}
 
 	if receiverRole == pb.NodeRole_MASTER {
-		log.Println("I am a master now")
+		log.Println("Changing role to master")
 
 		a.role = domain.RoleMaster
 		a.masterAddr = nil
@@ -188,20 +187,20 @@ func (a *App) handleRoleChangeMsg(msg *pb.GameMessage, addr *net.UDPAddr) {
 	}
 
 	if receiverRole == pb.NodeRole_DEPUTY {
-		log.Println("I am a deputy now")
+		log.Println("Changing role to deputy")
 		a.role = domain.RoleDeputy
 		return
 	}
 
 	if receiverRole == pb.NodeRole_VIEWER {
-		log.Println("I died, mow I am a viewer now")
+		log.Println("Changing role to viewer")
 		a.role = domain.RoleViewer
 		return
 	}
 
 	if senderRole == pb.NodeRole_VIEWER {
 		if a.role == domain.RoleMaster {
-			log.Printf("Player %d left the game.", senderID)
+			log.Printf("Player %d left the game", senderID)
 			a.engine.RemovePlayer(senderID)
 			if senderID == a.deputyID {
 				a.assignDeputy()

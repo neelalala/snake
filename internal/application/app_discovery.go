@@ -2,7 +2,6 @@ package application
 
 import (
 	"github.com/neelalala/snake/internal/domain"
-	"log"
 	"net"
 	"time"
 )
@@ -41,7 +40,6 @@ func (a *App) cleanupOldGames() {
 		if now.Sub(game.lastSeen) > expiry {
 			delete(a.knownGames, key)
 			changed = true
-			log.Printf("Game %s expired", key)
 		}
 	}
 
