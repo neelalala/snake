@@ -318,7 +318,7 @@ func (gw *GameWindow) addGameRow(game Game) {
 		makeFixedCell(joinBtn, colWidthBtn, rowHeight),
 	)
 
-	nameLabel := widget.NewLabelWithStyle(game.MasterName, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
+	nameLabel := widget.NewLabelWithStyle(game.Name, fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	nameLabel.Truncation = fyne.TextTruncateEllipsis
 
 	ipLabel := widget.NewLabelWithStyle("["+game.Key+"]", fyne.TextAlignLeading, fyne.TextStyle{Italic: true, Monospace: true})

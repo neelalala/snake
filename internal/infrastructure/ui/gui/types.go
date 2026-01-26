@@ -6,11 +6,11 @@ import (
 )
 
 type Game struct {
-	Key        string
-	MasterName string
-	Players    int
-	Size       string // "40x30"
-	CanJoin    bool
+	Key     string
+	Name    string
+	Players int
+	Size    string // "width x height"
+	CanJoin bool
 }
 
 type Config struct {
@@ -87,11 +87,16 @@ func DomainToGUIState(
 			Score:    p.Score,
 			IsMe:     p.ID == myID,
 			IsMaster: p.Role == domain.RoleMaster,
+			IsDeputy: p.Role == domain.RoleDeputy,
 		})
 	}
 
 	sort.Slice(guiPlayers, func(i, j int) bool {
-		return guiPlayers[i].Score > guiPlayers[j].Score
+		if guiPlayers[i].Score != guiPlayers[j].Score {
+			return guiPlayers[i].Score > guiPlayers[j].Score
+		}
+
+		return guiPlayers[i].Name < guiPlayers[j].Name
 	})
 
 	return GameState{
